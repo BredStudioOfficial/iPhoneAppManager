@@ -71,6 +71,7 @@ public sealed class MainViewModel : Observable
         Login = new RelayCommand(_ => _ = Run(LoginAccount), () => !Busy && !queueRunning);
         Forget = new RelayCommand(_ => _ = Run(ForgetAccount), () => !Busy && !queueRunning && ActiveAccount != null);
         LinkAccount = new RelayCommand(_ => LinkCurrentAccount(), () => !Busy && !queueRunning && ActiveDevice != null && ActiveAccount != null);
+        ExportIpa = new RelayCommand(_ => _ = Run(ExportSelectedIpa), () => !Busy && !queueRunning);
         SaveSelected = new RelayCommand(_ => _ = Run(PreserveSelected), () => !Busy && !queueRunning);
         Download = new RelayCommand(_ => Enqueue(false)); Install = new RelayCommand(_ => Enqueue(true));
         CancelJob = new RelayCommand(_ => CancelSelected()); RetryJob = new RelayCommand(_ => RetrySelected());
@@ -92,6 +93,7 @@ public sealed class MainViewModel : Observable
     public ICommand LinkAccount { get; }
     public ICommand Download { get; }
     public ICommand SaveSelected { get; }
+    public ICommand ExportIpa { get; }
     public ICommand Install { get; }
     public ICommand CancelJob { get; }
     public ICommand RetryJob { get; }
@@ -270,6 +272,21 @@ public sealed class MainViewModel : Observable
         var copy = await Task.Run(() => IpaPackages.Preserve(source, SavedFolder));
         if (!SavedApps.Any(x => x.Path == copy.Path)) SavedApps.Add(copy);
         db.Write("saved-apps", SavedApps.ToList()); RefreshMatch();
+    }
+    async Task ExportSelectedIpa()
+    {
+        if (SelectedApps.Count != 1) throw new ManagerException("Выберите одно приложение для экспорта IPA.");
+        var selected = SelectedApps[0];
+        var source = selected.Path.Length > 0 ? selected : IpaPackages.FindLocalCopy(selected, SavedApps.Concat(Local));
+        if (source == null || !File.Exists(source.Path)) throw new ManagerException("IPA выбранного приложения ещё не сохранён на ПК. Нажмите «Сохранить в программу» или импортируйте нужную версию IPA.");
+        var dialog = new SaveFileDialog { Title = "Экспорт IPA", Filter = "Приложение iPhone (*.ipa)|*.ipa", DefaultExt = ".ipa", AddExtension = true, OverwritePrompt = true, FileName = IpaPackages.ExportName(source) };
+        if (dialog.ShowDialog() != true) return;
+        var target = System.IO.Path.GetFullPath(dialog.FileName);
+        if (!target.Equals(System.IO.Path.GetFullPath(source.Path), StringComparison.OrdinalIgnoreCase) && Local.Concat(SavedApps).Any(a => a.Path.Length > 0 && System.IO.Path.GetFullPath(a.Path).Equals(target, StringComparison.OrdinalIgnoreCase)))
+            throw new ManagerException("Это IPA другого приложения в хранилище программы. Выберите другое имя или папку для экспорта.");
+        Notice = "Экспортирую IPA…";
+        await Task.Run(() => IpaPackages.Export(source, target, overwrite: true));
+        Notice = "IPA экспортирован: " + System.IO.Path.GetFileName(target) + ".";
     }
     async Task PreserveSelected()
     {
