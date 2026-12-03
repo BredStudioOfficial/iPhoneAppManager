@@ -15,7 +15,12 @@ foreach($project in @('App.UI','App.Updater')) {
     & $Dotnet publish "$PSScriptRoot/src/$project" -c Release -r win-x64 --self-contained true -p:DebugType=None -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o "$PSScriptRoot/RELEASE"
     if($LASTEXITCODE){throw "Ошибка сборки $project"}
 }
-foreach($name in @('iPhoneAppManager.exe','iPhoneAppManager.Updater.exe')){if(-not(Test-Path -LiteralPath "$PSScriptRoot/RELEASE/$name")){throw "Нет $name"}}
+foreach($name in @('iPhoneAppManager.exe','iPhoneAppManager.Updater.exe')){
+    if(-not(Test-Path -LiteralPath "$PSScriptRoot/RELEASE/$name")){throw "Нет $name"}
+    $info=(Get-Item -LiteralPath "$PSScriptRoot/RELEASE/$name").VersionInfo
+    $actual="$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
+    if($actual -ne $version){throw "Версия $name ($actual) не совпала с VERSION ($version)"}
+}
 New-Item -ItemType Directory -Force "$PSScriptRoot/RELEASE/components","$PSScriptRoot/RELEASE/resources","$PSScriptRoot/DIST" | Out-Null
 Set-Content -LiteralPath "$PSScriptRoot/RELEASE/components/README_RU.txt" -Value 'USB-инструменты и ipatool подготавливаются самим приложением после проверки SHA-256. Закрытые компоненты Apple не включены.'
 Copy-Item "$PSScriptRoot/resources/*" "$PSScriptRoot/RELEASE/resources" -Recurse -Force

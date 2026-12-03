@@ -23,12 +23,17 @@ public static class Program
         try {
             await UpdateTransaction.Apply(payload,target,manifest.Version,journal,async exe=> {
                 var marker=Path.Combine(directory,"launch-ok.txt");
+                if(File.Exists(marker))File.Delete(marker);
                 var start=new ProcessStartInfo(exe){UseShellExecute=false,WorkingDirectory=target};start.ArgumentList.Add("--update-health");start.ArgumentList.Add(marker);
                 var process=launched=Process.Start(start)??throw new IOException("Не удалось перезапустить программу.");
                 var deadline=DateTime.UtcNow.AddSeconds(40);
                 while(DateTime.UtcNow<deadline&&!File.Exists(marker)&&!process.HasExited)await Task.Delay(200);
-                if(!File.Exists(marker)){if(!process.HasExited){process.Kill();await process.WaitForExitAsync();}throw new IOException("Новая версия не подтвердила запуск.");}
+                if(!File.Exists(marker)||File.ReadAllText(marker).Trim()!=manifest.Version){if(!process.HasExited){process.Kill();await process.WaitForExitAsync();}throw new IOException("Новая версия не подтвердила запуск.");}
             },async()=>{if(launched is {HasExited:false}){launched.Kill();await launched.WaitForExitAsync();}});
+            try {
+                using var registered=Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Uninstall\{895B1676-0138-44F6-9246-F3CBC8EE913E}_is1",true);
+                if(registered?.GetValue("InstallLocation") is string location&&Path.GetFullPath(location).TrimEnd('\\').Equals(target.TrimEnd('\\'),StringComparison.OrdinalIgnoreCase))registered.SetValue("DisplayVersion",manifest.Version);
+            }catch(System.Security.SecurityException){}catch(UnauthorizedAccessException){}
         }catch {var old=Path.Combine(target,ReleaseManifest.Executable);if(File.Exists(old))Process.Start(new ProcessStartInfo(old){UseShellExecute=false,WorkingDirectory=target});throw;}
         finally{launched?.Dispose();}
     }
