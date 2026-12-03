@@ -5,12 +5,21 @@ using System.Text.RegularExpressions;
 
 namespace App.Updates;
 
+public sealed record ReleaseVersion(Version Numeric, int? Candidate) : IComparable<ReleaseVersion>
+{
+    public int CompareTo(ReleaseVersion? other) { if(other==null)return 1;var n=Numeric.CompareTo(other.Numeric);if(n!=0)return n;return Candidate==other.Candidate?0:Candidate==null?1:other.Candidate==null?-1:Candidate.Value.CompareTo(other.Candidate.Value); }
+    public static bool operator <=(ReleaseVersion a,ReleaseVersion b)=>a.CompareTo(b)<=0;
+    public static bool operator >=(ReleaseVersion a,ReleaseVersion b)=>a.CompareTo(b)>=0;
+    public static bool operator <(ReleaseVersion a,ReleaseVersion b)=>a.CompareTo(b)<0;
+    public static bool operator >(ReleaseVersion a,ReleaseVersion b)=>a.CompareTo(b)>0;
+}
 public static class ProductVersion
 {
-    public static string Current => typeof(ProductVersion).Assembly.GetName().Version!.ToString(3);
-    public static Version Parse(string value) {
-        if(!Regex.IsMatch(value,@"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$"))throw new InvalidDataException("Некорректная версия обновления.");
-        return Version.Parse(value);
+    public static string Current => System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(typeof(ProductVersion).Assembly)?.InformationalVersion ?? typeof(ProductVersion).Assembly.GetName().Version!.ToString(3);
+    public static ReleaseVersion Parse(string value) {
+        var match=Regex.Match(value,@"\A(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-rc\.([1-9]\d*))?\z");
+        if(!match.Success)throw new InvalidDataException("Некорректная версия обновления.");
+        var parts=value.Split('-');if(!Version.TryParse(parts[0],out var numeric))throw new InvalidDataException("Некорректная версия обновления.");int? candidate=null;if(match.Groups[4].Success){if(!int.TryParse(match.Groups[4].Value,out var number))throw new InvalidDataException("Некорректная RC-версия.");candidate=number;}return new(numeric,candidate);
     }
 }
 public sealed record ReleaseManifest(int Format,string Version,string Asset,string Sha256,long Size)

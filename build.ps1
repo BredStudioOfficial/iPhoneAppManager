@@ -7,7 +7,7 @@ $env:NUGET_PACKAGES="$PSScriptRoot/.tools/packages"
 $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
 $env:DOTNET_ROOT=Split-Path -Parent $Dotnet
 $version=(Get-Content -LiteralPath "$PSScriptRoot/VERSION" -Raw).Trim()
-if($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$'){throw 'Неверный VERSION'}
+if($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-rc\.[1-9]\d*)?$'){throw 'Неверный VERSION'}
 & $Dotnet restore "$PSScriptRoot/iPhoneAppManager.slnx"
 if($LASTEXITCODE){throw 'Ошибка восстановления зависимостей'}
 if(-not $SkipTests){& $Dotnet test "$PSScriptRoot/tests/App.Tests" -c Release --no-restore --logger "trx;LogFileName=tests.trx" --results-directory "$PSScriptRoot/test-results";if($LASTEXITCODE){throw 'Тесты завершились с ошибкой'}}
@@ -19,7 +19,7 @@ foreach($name in @('iPhoneAppManager.exe','iPhoneAppManager.Updater.exe')){
     if(-not(Test-Path -LiteralPath "$PSScriptRoot/RELEASE/$name")){throw "Нет $name"}
     $info=(Get-Item -LiteralPath "$PSScriptRoot/RELEASE/$name").VersionInfo
     $actual="$($info.FileMajorPart).$($info.FileMinorPart).$($info.FileBuildPart)"
-    if($actual -ne $version){throw "Версия $name ($actual) не совпала с VERSION ($version)"}
+    if($actual -ne $version.Split('-')[0]){throw "Версия $name ($actual) не совпала с VERSION ($version)"}
 }
 New-Item -ItemType Directory -Force "$PSScriptRoot/RELEASE/components","$PSScriptRoot/RELEASE/resources","$PSScriptRoot/DIST" | Out-Null
 Set-Content -LiteralPath "$PSScriptRoot/RELEASE/components/README_RU.txt" -Value 'USB-инструменты и ipatool подготавливаются самим приложением после проверки SHA-256. Закрытые компоненты Apple не включены.'

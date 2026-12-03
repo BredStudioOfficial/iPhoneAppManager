@@ -26,7 +26,7 @@ jobs:
         shell: pwsh
         run: |
           $version=(Get-Content VERSION -Raw).Trim()
-          if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$') { throw 'Invalid VERSION' }
+          if ($version -notmatch '^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(-rc\.[1-9]\d*)?$') { throw 'Invalid VERSION' }
           if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -ne "v$version") { throw 'Tag differs from VERSION' }
       - name: Check publishable sources
         shell: pwsh
@@ -72,4 +72,7 @@ jobs:
       - name: Publish GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --title "iPhone App Manager ${GITHUB_REF_NAME}" --notes-file docs/RELEASE_NOTES.md
+        run: |
+          args=()
+          if [[ "$GITHUB_REF_NAME" == *-rc.* ]]; then args+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" release-assets/* --verify-tag --title "iPhone App Manager ${GITHUB_REF_NAME}" --notes-file docs/RELEASE_NOTES.md "${args[@]}"

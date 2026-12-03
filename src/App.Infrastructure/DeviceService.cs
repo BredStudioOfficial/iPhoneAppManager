@@ -59,7 +59,7 @@ public sealed class DeviceService(IToolManager tools, ProcessRunner runner) : ID
             if (item is not Dictionary<string, object> dict) throw new ManagerException("Некорректная запись приложения устройства.");
             string V(string key) => dict.GetValueOrDefault(key)?.ToString() ?? "";
             if (V("CFBundleIdentifier").Length == 0) continue;
-            result.Add(new() { BundleId = V("CFBundleIdentifier"), Name = V("CFBundleDisplayName").Length > 0 ? V("CFBundleDisplayName") : V("CFBundleName"), Version = V("CFBundleShortVersionString"), Status = "Установлено" });
+            result.Add(new() { BundleId = V("CFBundleIdentifier"), Name = V("CFBundleDisplayName").Length > 0 ? V("CFBundleDisplayName") : V("CFBundleName"), Version = V("CFBundleShortVersionString"), MinimumIOS = V("MinimumOSVersion"), Status = "Установлено" });
         }
         return result;
     }
@@ -72,7 +72,9 @@ public sealed class DeviceService(IToolManager tools, ProcessRunner runner) : ID
             if (Versions.Compare(metadata.MinimumIOS, device.IOS) is > 0) throw new ManagerException($"Приложению нужна iOS {metadata.MinimumIOS}. На устройстве iOS {device.IOS}.");
             if (device.Free >= 0 && device.Free < metadata.Size + metadata.ExpandedSize) throw new ManagerException("Недостаточно места на iPhone с учётом распаковки приложения.");
             var before = await Apps(device, CancellationToken.None);
-            var command = before.Any(x => x.BundleId == metadata.BundleId) ? "upgrade" : "install";
+            var prior = before.FirstOrDefault(x => x.BundleId == metadata.BundleId);
+            if(prior!=null && Versions.Compare(metadata.Version,prior.Version) is <0) throw new ManagerException("На iPhone уже установлена более новая версия. Понижение отменено.");
+            var command = prior!=null ? "upgrade" : "install";
             await runner.Checked(tools.Find("ideviceinstaller"), ["-u", device.Id, command, app.Path], CancellationToken.None, 1800, progress: progress);
             var installed = await Apps(device, CancellationToken.None);
             var found = installed.FirstOrDefault(x => x.BundleId == metadata.BundleId);

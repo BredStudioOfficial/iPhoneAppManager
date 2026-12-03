@@ -16,7 +16,7 @@ public static class Program
         var raw=await File.ReadAllBytesAsync(Path.Combine(directory,"update.json"));var sig=await File.ReadAllBytesAsync(Path.Combine(directory,"update.json.sig"));var manifest=ReleaseTrust.Verify(raw,sig);
         var payload=Path.Combine(directory,"payload.zip");await ReleaseTrust.VerifyArchive(payload,manifest,CancellationToken.None);
         var currentVersion=FileVersionInfo.GetVersionInfo(Path.Combine(target,ReleaseManifest.Executable));
-        if(ProductVersion.Parse(manifest.Version)<=new Version(currentVersion.FileMajorPart,currentVersion.FileMinorPart,currentVersion.FileBuildPart))throw new InvalidDataException("Обновление не новее установленной версии.");
+        if(ProductVersion.Parse(manifest.Version)<=ProductVersion.Parse(currentVersion.ProductVersion ?? $"{currentVersion.FileMajorPart}.{currentVersion.FileMinorPart}.{currentVersion.FileBuildPart}"))throw new InvalidDataException("Обновление не новее установленной версии.");
         try{using var parent=Process.GetProcessById(pid);if(parent.StartTime.ToUniversalTime().Ticks!=started)throw new InvalidDataException("Процесс программы изменился.");using var timeout=new CancellationTokenSource(TimeSpan.FromMinutes(2));await parent.WaitForExitAsync(timeout.Token);}catch(ArgumentException){ /* Parent exited before updater startup. */ }
         var journal=Path.Combine(directory,"transaction.json");
         Process? launched=null;

@@ -1,15 +1,16 @@
-using System.Net.Http;
+﻿using System.Net.Http;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using App.Core;
 
 namespace App.Infrastructure;
 
-public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecretStore secrets, string root, HttpClient? catalogClient = null, IconCache? artworkCache = null) : IStoreService, IDownloadService
+public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecretStore secrets, string root, HttpClient? catalogClient = null, IconCache? artworkCache = null, AppMetadataService? appMetadata = null) : IStoreService, IDownloadService
 {
     public event Action<string>? LoginStatus;
     readonly SemaphoreSlim gate = new(1, 1);
     readonly HttpClient http = catalogClient ?? new() { Timeout = TimeSpan.FromSeconds(45) };
+    readonly AppMetadataService metadata = appMetadata ?? new(root, catalogClient);
     readonly IconCache artwork = artworkCache ?? new(Path.Combine(root, "icons"));
     string Profile(Account a) => System.IO.Path.Combine(root, "accounts", a.Id);
     async Task<T> Session<T>(Account account, Func<string, Task<T>> action, CancellationToken ct)
@@ -70,25 +71,18 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
     }
     public async Task SearchMetadata(IList<ApplicationRecord> apps, string region, CancellationToken ct)
     {
-        if (!Regex.IsMatch(region, @"^[a-zA-Z]{2}$")) return; // Preserve purchase history even when Apple did not expose a country.
-        foreach (var batch in apps.Where(x => Regex.IsMatch(x.StoreId, @"^\d+$")).Chunk(100))
-        {
-            using var response = await http.GetAsync("https://itunes.apple.com/lookup?entity=software&country=" + region + "&id=" + string.Join(',', batch.Select(x => x.StoreId)), ct); response.EnsureSuccessStatusCode();
-            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-            foreach (var item in json.RootElement.GetProperty("results").EnumerateArray())
-            {
-                string V(string key) => item.TryGetProperty(key, out var v) ? v.ToString() : "";
-                var found = batch.FirstOrDefault(x => x.StoreId == V("trackId")); if (found == null) continue;
-                found.BundleId = V("bundleId"); found.Version = V("version"); found.MinimumIOS = V("minimumOsVersion"); found.Artist = V("artistName");
-                if (found.Name.Length == 0 && V("trackName").Length > 0) found.Name = V("trackName"); long.TryParse(V("fileSizeBytes"), out var size); found.Size = size;
-                var icon = V("artworkUrl60"); if (Uri.TryCreate(icon, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) found.Icon = icon;
-            }
+        if (!Regex.IsMatch(region, @"\A[a-zA-Z]{2}\z")) return;
+        var results=await Task.WhenAll(apps.Select(a=>metadata.Check(a,region,false,ct)));
+        for(int i=0;i<apps.Count;i++){
+            var info=results[i];if(info.Availability!=StoreAvailability.Available)continue;var app=apps[i];
+            app.BundleId=info.BundleId;app.Version=info.Version;app.MinimumIOS=info.MinimumIOS;app.Artist=info.Artist;app.Size=info.Size;
+            if(app.Name.Length==0)app.Name=info.Name;if(IconCache.IsAppleArtwork(info.Artwork))app.Icon=info.Artwork;
         }
-        await FillIcons(apps, region, ct, false);
+        metadata.Save();await FillIcons(apps,region,ct,false);
     }
     public async Task<int> FillIcons(IList<ApplicationRecord> apps, string region, CancellationToken ct, bool lookupMissing = true)
     {
-        if (!Regex.IsMatch(region, @"^[a-zA-Z]{2}$")) return 0;
+        var canLookup = Regex.IsMatch(region, @"\A[a-zA-Z]{2}\z");
         using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct); budget.CancelAfter(TimeSpan.FromSeconds(20));
         using var parallel = new SemaphoreSlim(4);
         async Task<(ApplicationRecord App, string Icon)> Fetch(ApplicationRecord app)
@@ -98,17 +92,11 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
             {
                 await parallel.WaitAsync(budget.Token); entered = true;
                 var existing = await artwork.Get(app, budget.Token); if (existing.Length > 0) return (app, existing);
-                if (!lookupMissing || app.BundleId.Length == 0) return (app, "");
-                using var response = await http.GetAsync("https://itunes.apple.com/lookup?bundleId=" + Uri.EscapeDataString(app.BundleId) + "&country=" + region, budget.Token); response.EnsureSuccessStatusCode();
-                using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(budget.Token));
-                foreach (var item in doc.RootElement.GetProperty("results").EnumerateArray())
-                {
-                    if (!item.TryGetProperty("bundleId", out var bundle) || bundle.GetString() != app.BundleId) continue;
-                    var url = item.TryGetProperty("artworkUrl100", out var image) ? image.GetString() : null;
-                    if (!IconCache.IsAppleArtwork(url ?? "")) continue;
-                    // Catalog version/name must never overwrite the version actually read from the phone.
-                    var iconApp = new ApplicationRecord { BundleId = app.BundleId, Version = app.Version, Icon = url! };
-                    return (app, await artwork.Get(iconApp, budget.Token));
+                if (!lookupMissing || !canLookup || app.BundleId.Length == 0) return (app, "");
+                var info = await metadata.Check(app,region,false,budget.Token);
+                if(info.Availability==StoreAvailability.Available&&IconCache.IsAppleArtwork(info.Artwork)) {
+                    var iconApp=new ApplicationRecord{BundleId=app.BundleId,Version=app.Version,Icon=info.Artwork};
+                    return (app,await artwork.Get(iconApp,budget.Token));
                 }
             }
             catch (Exception e) when (e is HttpRequestException or IOException or System.Text.Json.JsonException or OperationCanceledException or InvalidOperationException) { }

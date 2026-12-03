@@ -4,7 +4,8 @@ if (-not (Test-Path -LiteralPath $Iscc)) { throw 'Укажите путь к ISC
 foreach ($file in @('iPhoneAppManager.exe','README_RU.txt','TEST_REPORT.md','THIRD_PARTY_NOTICES.txt','resources/tools-lock.json')) {
     if (-not (Test-Path -LiteralPath (Join-Path "$PSScriptRoot/RELEASE" $file))) { throw "Неполная RELEASE: отсутствует $file" }
 }
-& $Iscc "$PSScriptRoot/installer/iPhoneAppManager.iss"
+$numericVersion=(Get-Content "$PSScriptRoot/VERSION" -Raw).Trim().Split('-')[0]
+& $Iscc "/DAppNumericVersion=$numericVersion" "$PSScriptRoot/installer/iPhoneAppManager.iss"
 if ($LASTEXITCODE) { throw "Ошибка компилятора Inno Setup: $LASTEXITCODE" }
 $version=(Get-Content "$PSScriptRoot/VERSION" -Raw).Trim()
 $setup = Join-Path $PSScriptRoot "DIST/iPhoneAppManager_Setup_${version}_Windows_x64.exe"

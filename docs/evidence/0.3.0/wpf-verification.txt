@@ -1,0 +1,30 @@
+1005 rows displayed
+Sorted Название descending=False
+Sorted Название descending=True
+Sorted Установленная версия descending=False
+Sorted Установленная версия descending=True
+Sorted Доступная версия descending=False
+Sorted Доступная версия descending=True
+Sorted Минимальная iOS descending=False
+Sorted Минимальная iOS descending=True
+Sorted App Store descending=False
+Sorted App Store descending=True
+Sorted Установка descending=False
+Sorted Установка descending=True
+Sorted Обновление descending=False
+Sorted Обновление descending=True
+Sorted Размер descending=False
+Sorted Размер descending=True
+Sorted Разработчик descending=False
+Sorted Разработчик descending=True
+Sorted Дата версии descending=False
+Sorted Дата версии descending=True
+Sorted Apple ID descending=False
+Sorted Apple ID descending=True
+Incompatible row is excluded from installation
+Combined local and installation filters
+Text filter combines with other filters
+Reset restores all rows
+Theme persisted Светлая
+Theme persisted Тёмная
+256 WPF Measure/Arrange combinations: 2 themes × 4 resolutions × 4 effective DIP scales × 8 pages; not physical-monitor DPI testing

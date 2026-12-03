@@ -1,11 +1,11 @@
-param([string]$Setup = "")
+﻿param([string]$Setup = "", [Guid]$RegistrationId = "895B1676-0138-44F6-9246-F3CBC8EE913E")
 $ErrorActionPreference = 'Stop'
 $projectRoot = (Resolve-Path -LiteralPath "$PSScriptRoot/..").Path
 if(-not $Setup){$version=(Get-Content "$projectRoot/VERSION" -Raw).Trim();$Setup="$projectRoot/DIST/iPhoneAppManager_Setup_${version}_Windows_x64.exe"}
 $testRoot = Join-Path $projectRoot ('.tools/installer-test/' + [Guid]::NewGuid().ToString('N'))
 $target = [System.IO.Path]::GetFullPath((Join-Path $testRoot 'Program'))
 if (-not $target.StartsWith($projectRoot + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Test target escaped the workspace.' }
-$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{895B1676-0138-44F6-9246-F3CBC8EE913E}_is1'
+$uninstallKey = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{' + $RegistrationId.ToString().ToUpperInvariant() + '}_is1'
 if (Test-Path -LiteralPath $uninstallKey) { throw 'An existing installation is registered. Test cancelled to preserve it.' }
 New-Item -ItemType Directory -Force $testRoot | Out-Null
 $setupPath = (Resolve-Path -LiteralPath $Setup).Path
