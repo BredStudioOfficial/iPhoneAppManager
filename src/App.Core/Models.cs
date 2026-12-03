@@ -98,7 +98,7 @@ public static class QueueRecovery
     public static void Restore(IEnumerable<Job> jobs) { foreach (var job in jobs) if (job.Status is "Выполняется" or "В очереди") { job.Status = "Прервано"; job.Detail = "Программа была закрыта. Повторите задание для безопасного запуска заново."; } }
 }
 public interface IDeviceService { Task<IReadOnlyList<Device>> Scan(CancellationToken ct); Task<IReadOnlyList<ApplicationRecord>> Apps(Device device, CancellationToken ct); }
-public interface IStoreService { Task<Account> Login(Account account, Func<string, Task<string?>> prompt, CancellationToken ct); Task<IReadOnlyList<ApplicationRecord>> Purchases(Account account, CancellationToken ct); Task SearchMetadata(IList<ApplicationRecord> apps, string region, CancellationToken ct); }
+public interface IStoreService { Task Forget(Account account); Task<Account> Login(Account account, Func<string, Task<string?>> prompt, CancellationToken ct); Task<IReadOnlyList<ApplicationRecord>> Purchases(Account account, CancellationToken ct); Task SearchMetadata(IList<ApplicationRecord> apps, string region, CancellationToken ct); }
 public interface IDownloadService { Task<ApplicationRecord> Download(Account account, ApplicationRecord app, string folder, IProgress<double> progress, CancellationToken ct); }
 public interface IInstallService { Task Install(Device device, ApplicationRecord app, IProgress<double> progress); }
 public interface ISecretStore { void Seal(string directory); void Unseal(string directory); }

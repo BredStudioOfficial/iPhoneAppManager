@@ -66,7 +66,7 @@ public sealed class MainViewModel : Observable
         Setup = new RelayCommand(_ => _ = Run(async () => { Notice = "Загрузка и проверка компонентов…"; await tools.Setup(new Progress<double>(p => ActivityProgress = p), lifetime.Token); Diagnostics = tools.Diagnose(); Notice = "Компоненты проверены и подготовлены."; }), () => !Busy && !queueRunning);
         ApplyRegion = new RelayCommand(_ => { try { ApplyManualRegion(); } catch (Exception e) { Notice = SafeLog.Describe(e); } }, () => !Busy && !queueRunning);
         Login = new RelayCommand(_ => _ = Run(LoginAccount), () => !Busy && !queueRunning);
-        Forget = new RelayCommand(_ => _ = Run(ForgetAccount), () => !Busy && !queueRunning && ActiveAccount != null);
+        Forget = new RelayCommand(_ => { var selected = ManagedAccount; if (selected != null) _ = Run(() => ForgetAccount(selected)); }, () => !Busy && !queueRunning && ManagedAccount != null && Accounts.Any(a => a.Id == ManagedAccount.Id));
         LinkAccount = new RelayCommand(_ => LinkCurrentAccount(), () => !Busy && !queueRunning && ActiveDevice != null && ActiveAccount != null);
         Download = new RelayCommand(_ => Enqueue(false)); Install = new RelayCommand(_ => Enqueue(true));
         CancelJob = new RelayCommand(_ => CancelSelected()); RetryJob = new RelayCommand(_ => RetrySelected());
@@ -132,9 +132,11 @@ public sealed class MainViewModel : Observable
     public string RegionStatus => Region.Length == 0 ? "Регион определится при входе. Если Apple его не сообщит, укажите вручную." : "Регион магазина: " + Region.ToUpperInvariant();
     void SaveAccount(Account updated)
     {
+        var keepManagementSelection = ManagedAccount?.Id == updated.Id;
         var previous = Accounts.FirstOrDefault(x => x.Id == updated.Id);
         if (previous == null) Accounts.Add(updated); else Accounts[Accounts.IndexOf(previous)] = updated;
         db.Write("accounts", Accounts.ToList()); ActiveAccount = updated;
+        if (keepManagementSelection) ManagedAccount = updated;
     }
     void ApplyManualRegion()
     {
@@ -145,7 +147,11 @@ public sealed class MainViewModel : Observable
     }
     public string Diagnostics { get => diagnostics; set => Set(ref diagnostics, value); }
     public string ErrorLog => File.Exists(System.IO.Path.Combine(db.Root, "events.log")) ? string.Join(Environment.NewLine, File.ReadLines(System.IO.Path.Combine(db.Root, "events.log")).TakeLast(40)) : "Ошибок пока не зарегистрировано.";
-    public Account? ActiveAccount { get => account; set { if (Set(ref account, value)) { db.Write("active-account", value?.Id ?? ""); Region = value?.Region ?? ""; ManualRegionCode = Region; if (IsPurchases) { Query = ""; Filter = "Все"; } LoadPurchases(); if (IsPurchases) RequestLibraryRefresh(); else if (!Busy) _ = Run(RestoreLibraryIcons); } } }
+    Account? managedAccount;
+    public Account? ManagedAccount { get => managedAccount; set { if (Set(ref managedAccount, value)) { Changed(nameof(ForgetTargetCaption)); CommandManager.InvalidateRequerySuggested(); } } }
+    public string ForgetTargetCaption => ManagedAccount is { } selected ? "Выбран для выхода: " + selected.Label : "Выберите аккаунт в списке для выхода.";
+    public bool NoActiveAccount => ActiveAccount == null;
+    public Account? ActiveAccount { get => account; set { if (Set(ref account, value)) { db.Write("active-account", value?.Id ?? ""); Changed(nameof(NoActiveAccount)); Region = value?.Region ?? ""; ManualRegionCode = Region; if (IsPurchases) { Query = ""; Filter = "Все"; } LoadPurchases(); if (IsPurchases) RequestLibraryRefresh(); else if (!Busy) _ = Run(RestoreLibraryIcons); } } }
     public Device? ActiveDevice { get => device; set { if (updatingDevices && value == null) return; if (Set(ref device, value)) { installed.Clear(); deviceScanned = false; ApplyDeviceAccount(); RefreshMatch(); DeviceChanged(); if (value != null && !Busy) _ = Run(ReadDeviceApps); } } }
     public string DeviceAccountText => ActiveDevice == null ? "Apple ID: подключите iPhone." : ActiveDevice.StoreAppleId.Length > 0 ? $"Apple ID App Store по USB: {ActiveDevice.StoreAppleId}. Вход выполняется отдельно." : LinkedAccount() is { } a ? $"Apple ID по USB недоступен. Сохранённая привязка: {a.Label}." : "iPhone не предоставил Apple ID по USB. Войдите в настройках и свяжите аккаунт с iPhone.";
     string DeviceKey(Device d) => System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(d.Id)));
@@ -257,7 +263,22 @@ public sealed class MainViewModel : Observable
         if (ActiveDevice != null) LinkCurrentAccount();
         Notice = Region.Length > 0 ? "Apple ID авторизован. Регион магазина: " + Region.ToUpperInvariant() + "." : "Apple ID авторизован. Apple не сообщила регион: для поиска укажите его в «Указать регион вручную».";
     }
-    async Task ForgetAccount() { if (ActiveAccount is not { } a) return; await store.Forget(a); Accounts.Remove(a); foreach (var key in deviceAccountLinks.Where(x => x.Value == a.Id).Select(x => x.Key).ToList()) deviceAccountLinks.Remove(key); db.Write("device-account-links", deviceAccountLinks); Changed(nameof(DeviceAccountText)); db.Delete("purchases-" + a.Id); db.Write("accounts", Accounts.ToList()); ActiveAccount = Accounts.FirstOrDefault(); Notice = "Локальные токены и кэш аккаунта удалены. Уже загруженные IPA сохранены."; }
+    async Task ForgetAccount(Account selected)
+    {
+        var target = Accounts.FirstOrDefault(a => a.Id == selected.Id) ?? throw new ManagerException("Выбранный аккаунт уже удалён.");
+        Notice = "Выполняю выход из " + target.Label + "…";
+        await libraryService.Forget(target);
+        Accounts.Remove(target);
+        if (ActiveAccount?.Id == target.Id) ActiveAccount = null;
+        if (ManagedAccount?.Id == target.Id) ManagedAccount = null;
+        foreach (var key in deviceAccountLinks.Where(x => x.Value == target.Id).Select(x => x.Key).ToList()) deviceAccountLinks.Remove(key);
+        db.Write("device-account-links", deviceAccountLinks); Changed(nameof(DeviceAccountText));
+        db.Delete("purchases-" + target.Id); db.Delete("purchases-source-" + target.Id);
+        libraryAttempted.Remove(target.Id); if (pendingLibraryAccount == target.Id) pendingLibraryAccount = null;
+        db.Write("accounts", Accounts.ToList());
+        if (Email.Trim().Equals(target.Label, StringComparison.OrdinalIgnoreCase)) Email = "";
+        Notice = "Выполнен выход из " + target.Label + ". Локальные IPA сохранены.";
+    }
     void SaveSettings() { db.Write("folder", Folder); }
     void Enqueue(bool install)
     {
