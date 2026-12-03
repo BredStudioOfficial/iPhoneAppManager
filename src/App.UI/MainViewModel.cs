@@ -173,7 +173,7 @@ public sealed class MainViewModel : Observable
     void LoadPurchases() { purchases.Clear(); if (account != null) purchases.AddRange(db.Read("purchases-" + account.Id, new List<ApplicationRecord>())); RefreshMatch(); }
     void RefreshMatch() { Versions.Match(purchases, deviceScanned ? installed : null); DataChanged(); }
     async Task Run(Func<Task> action) { if (Busy) return; Busy = true; ActivityProgress = 0; try { await action(); } catch (Exception e) { Notice = SafeLog.Describe(e); SafeLog.Append(db.Root, Notice); } finally { Busy = false; Changed(nameof(ErrorLog)); } }
-    public Task Start() => Run(async () => { Diagnostics = tools.Diagnose(); try { tools.Find("idevice_id"); await ScanDevice(); } catch (ManagerException) { Notice = "Первый запуск: откройте «Настройки» → «Подготовить компоненты». Локальные IPA можно импортировать сразу."; } await RestoreLibraryIcons(); });
+    public Task Start() => Run(async () => { Diagnostics = tools.Diagnose(); try { tools.Find("idevice_id"); await ScanDevice(); } catch (ManagerException) { Notice = "Первый запуск: нажмите «Подготовить компоненты» на главной странице. Локальные IPA можно импортировать сразу."; } await RestoreLibraryIcons(); });
     async Task RestoreLibraryIcons()
     {
         var saved = ActiveAccount; var library = purchases.ToList();
