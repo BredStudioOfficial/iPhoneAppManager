@@ -32,6 +32,9 @@ public sealed class MainViewModel : Observable
     public event Action? ExitForUpdate;
     string connectionSnapshot = "", accountDevice = ""; bool checkingConnection, updatingDevices; DateTime nextConnectionAttempt;
     public ObservableCollection<Account> Accounts { get; } = new(); public ObservableCollection<Device> Devices { get; } = new(); public ObservableCollection<ApplicationRecord> Local { get; } = new(); public ObservableCollection<Job> Jobs { get; } = new();
+    public bool HasAccounts=>Accounts.Count>0;
+    public bool HasNoAccounts=>!HasAccounts;
+    public event Action? RequestAccountEntry;
     public List<ApplicationRecord> SelectedApps { get; set; } = new();
     public Job? SelectedJob { get; set; }
     public Func<string, bool, Task<string?>> Prompt { get; set; } = (_, _) => Task.FromResult<string?>(null);
@@ -39,6 +42,7 @@ public sealed class MainViewModel : Observable
     bool busy; Account? account; Device? device;
     public MainViewModel()
     {
+        Accounts.CollectionChanged+=(_,_)=>{Changed(nameof(HasAccounts));Changed(nameof(HasNoAccounts));};
         tools = new(System.IO.Path.Combine(db.Root, "components")); var runner = new ProcessRunner(); deviceService = new(tools, runner); store = new(tools, runner, secrets, db.Root);
         var profiles = System.IO.Path.Combine(db.Root, "accounts"); if (System.IO.Directory.Exists(profiles)) foreach (var dir in System.IO.Directory.GetDirectories(profiles)) secrets.Seal(dir);
         foreach (var a in db.Read("accounts", new List<Account>())) Accounts.Add(a);
@@ -50,6 +54,7 @@ public sealed class MainViewModel : Observable
         var restoredJobs = db.Read("jobs", new List<Job>()); QueueRecovery.Restore(restoredJobs); foreach (var j in restoredJobs) Jobs.Add(j);
         LoadPurchases(); Diagnostics = tools.Diagnose(); if (db.Read("light-theme", false)) ToggleTheme();
         Navigate = new RelayCommand(p => { Page = p?.ToString() ?? "Главная"; });
+        AddAccount=new RelayCommand(_=>{Page="Настройки";Notice="Введите Apple ID и нажмите «Войти / добавить». После успешного входа аккаунт появится в списке для загрузки.";RequestAccountEntry?.Invoke();});
         Refresh = new RelayCommand(_ => _ = Run(RefreshCurrent), () => !Busy);
         Scan = new RelayCommand(_ => _ = Run(ScanDevice), () => !Busy);
         Import = new RelayCommand(_ => _ = Run(ImportFiles), () => !Busy);
@@ -66,6 +71,7 @@ public sealed class MainViewModel : Observable
         InstallUpdate=new RelayCommand(_=>_=Run(PrepareUpdate),()=>!Busy&&!queueRunning&&availableUpdate!=null);
     }
     public ICommand Navigate { get; }
+    public ICommand AddAccount {get;}
     public ICommand Refresh { get; }
     public ICommand Scan { get; }
     public ICommand Import { get; }
