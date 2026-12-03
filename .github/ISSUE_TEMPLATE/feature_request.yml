@@ -1,0 +1,14 @@
+name: Предложение
+description: Новая функция или улучшение
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу нужно решить
+    validations:
+      required: true
+  - type: textarea
+    id: solution
+    attributes:
+      label: Ожидаемое поведение
+      description: Не добавляйте персональные данные и материалы для обхода DRM.

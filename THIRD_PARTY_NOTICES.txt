@@ -1,0 +1,51 @@
+iPhone App Manager — сторонние компоненты
+
+1. XML/binary PlistReader адаптирован из IPA PILOTDREDD v4.7.0:
+   https://github.com/PiloTDredd/IPA_PILOTDREDD/tree/v4.7.0
+   Copyright (c) 2026 PILOTDREDD. MIT.
+   Полный исходный LICENSE, включая уведомление IPA Downloader
+   Copyright (c) 2025 kda2495, прилагается: resources/licenses/IPA_PILOTDREDD.txt.
+   Остальной PowerShell-интерфейс и иконка референса в продукт не включены.
+
+2. Microsoft .NET 10.0.15, Windows Desktop/WPF runtime, Microsoft.Data.Sqlite
+   и System.Security.Cryptography.ProtectedData 10.0.15. MIT и notices .NET.
+   https://github.com/dotnet/runtime
+   https://github.com/dotnet/wpf
+   https://github.com/dotnet/efcore
+   Полные тексты: resources/licenses/DOTNET_LICENSE.txt,
+   DOTNET_THIRD_PARTY_NOTICES.txt, MIT.txt.
+
+3. SQLitePCLRaw bundle/core/provider/config 3.0.5.
+   Copyright 2014-2026 SourceGear, LLC, Apache-2.0.
+   https://github.com/ericsink/SQLitePCL.raw
+   Полный текст Apache-2.0: resources/licenses/APACHE-2.0.txt.
+   Native SQLite 3.53.4 — public domain, LICENSE пакета:
+   resources/licenses/SQLITE.txt. https://sqlite.org/copyright.html
+
+4. ВНЕШНИЕ компоненты, НЕ включённые в распространяемый ZIP:
+   ipatool-cpp 1.3.6 https://github.com/Sorvigolova/ipatool — MIT для кода,
+   Copyright (c) 2021 Majd Alfhaily; встроенные Apple-библиотеки имеют отдельные
+   права, MIT на них не распространяется. Их право перераспространения
+   разработчиком iPhone App Manager не подтверждено.
+   libimobiledevice/libplist/libusbmuxd — LGPL-2.1,
+   ideviceinstaller — GPL-2.0, запускается отдельным процессом.
+   https://github.com/libimobiledevice/libimobiledevice
+   https://github.com/libimobiledevice/libplist
+   https://github.com/libimobiledevice/libusbmuxd
+   https://github.com/libimobiledevice/ideviceinstaller
+   Программа может получить эти компоненты напрямую из официальных релизов
+   ipatool-cpp и IPA Downloader 4.6.1 с проверкой SHA-256.
+   Точные источники и суммы — resources/tools-lock.json, исследование — RESEARCH.md.
+   Это не утверждение, что все вложенные библиотеки имеют MIT-лицензию.
+
+5. Названия/иконки App Store принадлежат правообладателям. Метаданные получаются
+   из публичных Apple Search/Lookup API. Права на приложения/IPA не передаются
+   разработчику или другим пользователям. Apple/iPhone — товарные знаки Apple.
+   Проект не является продуктом Apple и не обходит DRM.
+
+Тестовые xUnit и Microsoft.NET.Test.Sdk отсутствуют в RELEASE.
+
+Установщик создан с помощью Inno Setup 6.7.4:
+Copyright (C) 1997-2026 Jordan Russell; portions (C) 2000-2026 Martijn Laan.
+https://jrsoftware.org/ — исходные copyright notices установщика сохранены.
+Полный текст лицензии: resources/licenses/INNO_SETUP.txt.

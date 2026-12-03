@@ -1,0 +1,2 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>WinExe</OutputType><UseWPF>true</UseWPF><AssemblyName>iPhoneAppManager</AssemblyName><ApplicationManifest>app.manifest</ApplicationManifest><ApplicationIcon>app.ico</ApplicationIcon></PropertyGroup><ItemGroup><ProjectReference Include="../App.Infrastructure/App.Infrastructure.csproj"/><ProjectReference Include="../App.Updates/App.Updates.csproj"/></ItemGroup></Project>
+

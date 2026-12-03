@@ -1,0 +1,14 @@
+{
+  "Timestamp": "2026-12-03T11:19:41.8632877+04:00",
+  "OS": "Microsoft Windows 10.0.26300",
+  "SetupSHA256": "054DB46212E9E40D0E6360E2DFC0D1CA5236B166D1454C8697BDDA01E64E874C",
+  "InstallExitCode": 0,
+  "PayloadFilesHashVerified": 20,
+  "InstalledGUIWindowAndDatabase": true,
+  "UninstallExitCode": 0,
+  "RegistrationRemoved": true,
+  "ExternalDataPreserved": true,
+  "StartMenuShortcutsVerified": 3,
+  "StartMenuGroupRemoved": true,
+  "DesktopShortcut": "Optional desktop shortcut not exercised; empty /TASKS used."
+}

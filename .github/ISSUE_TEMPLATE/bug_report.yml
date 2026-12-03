@@ -1,0 +1,27 @@
+name: Ошибка
+description: Ошибка программы без секретных данных
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Шаги и результат
+      description: Что произошло и что ожидалось. Без паролей, email Apple ID, UDID и IPA.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Версия программы и Windows
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Модель iPhone и iOS (без серийного номера и UDID)
+  - type: checkboxes
+    id: privacy
+    attributes:
+      label: Конфиденциальность
+      options:
+        - label: Я не прикладываю пароли, 2FA, токены, cookies, IPA и базы аккаунтов.
+          required: true

@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>Exe</OutputType></PropertyGroup><ItemGroup><ProjectReference Include="../../src/App.Updates/App.Updates.csproj"/><PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.15"/></ItemGroup></Project>

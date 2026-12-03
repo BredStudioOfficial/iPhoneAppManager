@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><ItemGroup><EmbeddedResource Include="../../resources/update-public.pem" LogicalName="BredStudio.UpdatePublicKey"/></ItemGroup></Project>

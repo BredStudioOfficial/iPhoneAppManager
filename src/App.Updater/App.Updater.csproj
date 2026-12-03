@@ -1,0 +1,1 @@
+<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><OutputType>WinExe</OutputType><AssemblyName>iPhoneAppManager.Updater</AssemblyName></PropertyGroup><ItemGroup><ProjectReference Include="../App.Updates/App.Updates.csproj"/></ItemGroup></Project>

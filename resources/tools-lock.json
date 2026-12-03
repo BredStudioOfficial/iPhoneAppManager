@@ -1,0 +1,12 @@
+[
+  {
+    "Url": "https://github.com/kda2495/IPA_Downloader/releases/download/4.6.1/IPA_Downloader_4.6.1.zip",
+    "Sha256": "e2ea5af3670ea51203ca5ff59344c9bed9109ea8702c9fd9bf6d36aec605b9eb",
+    "Kind": "usb"
+  },
+  {
+    "Url": "https://github.com/Sorvigolova/ipatool/releases/download/1.3.6/ipatool-cpp-1.3.6-windows-amd64.zip",
+    "Sha256": "5620274be253ebe175720888db7bc9d4d94ca725aea9f4b7551e6174a9addd4b",
+    "Kind": "ipatool"
+  }
+]
