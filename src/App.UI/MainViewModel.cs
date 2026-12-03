@@ -34,8 +34,6 @@ public sealed class MainViewModel : Observable
     public event Action? ExitForUpdate;
     string connectionSnapshot = "", accountDevice = ""; bool checkingConnection, updatingDevices; DateTime nextConnectionAttempt;
     public ObservableCollection<Account> Accounts { get; } = new(); public ObservableCollection<Device> Devices { get; } = new(); public ObservableCollection<ApplicationRecord> Local { get; } = new(); public ObservableCollection<Job> Jobs { get; } = new();
-    public ObservableCollection<ApplicationRecord> SavedApps { get; } = new();
-    string SavedFolder => System.IO.Path.Combine(db.Root, "saved-apps");
     public bool HasAccounts=>Accounts.Count>0;
     public bool HasNoAccounts=>!HasAccounts;
     public event Action? RequestAccountEntry;
@@ -58,7 +56,6 @@ public sealed class MainViewModel : Observable
         deviceAccountLinks = db.Read("device-account-links", new Dictionary<string, string>());
         folder = db.Read("folder", System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iPhone App Manager", "IPA"));
         foreach (var a in db.Read("local", new List<ApplicationRecord>())) Local.Add(a);
-        foreach (var a in db.Read("saved-apps", new List<ApplicationRecord>())) SavedApps.Add(a);
         var restoredJobs = db.Read("jobs", new List<Job>()); QueueRecovery.Restore(restoredJobs); foreach (var j in restoredJobs) Jobs.Add(j);
         LoadPurchases(); Diagnostics = tools.Diagnose(); if (db.Read("light-theme", false)) ToggleTheme();
         Navigate = new RelayCommand(p => { Page = p?.ToString() ?? "Главная"; });
@@ -71,8 +68,6 @@ public sealed class MainViewModel : Observable
         Login = new RelayCommand(_ => _ = Run(LoginAccount), () => !Busy && !queueRunning);
         Forget = new RelayCommand(_ => _ = Run(ForgetAccount), () => !Busy && !queueRunning && ActiveAccount != null);
         LinkAccount = new RelayCommand(_ => LinkCurrentAccount(), () => !Busy && !queueRunning && ActiveDevice != null && ActiveAccount != null);
-        ExportIpa = new RelayCommand(_ => _ = Run(ExportSelectedIpa), () => !Busy && !queueRunning);
-        SaveSelected = new RelayCommand(_ => _ = Run(PreserveSelected), () => !Busy && !queueRunning);
         Download = new RelayCommand(_ => Enqueue(false)); Install = new RelayCommand(_ => Enqueue(true));
         CancelJob = new RelayCommand(_ => CancelSelected()); RetryJob = new RelayCommand(_ => RetrySelected());
         ChooseFolder = new RelayCommand(_ => { var d = new OpenFolderDialog { Title = "Папка хранения IPA" }; if (d.ShowDialog() == true) { Folder = d.FolderName; SaveSettings(); } }, () => !queueRunning);
@@ -92,8 +87,6 @@ public sealed class MainViewModel : Observable
     public ICommand Forget { get; }
     public ICommand LinkAccount { get; }
     public ICommand Download { get; }
-    public ICommand SaveSelected { get; }
-    public ICommand ExportIpa { get; }
     public ICommand Install { get; }
     public ICommand CancelJob { get; }
     public ICommand RetryJob { get; }
@@ -118,11 +111,9 @@ public sealed class MainViewModel : Observable
         _=System.Diagnostics.Process.Start(start)??throw new ManagerException("Не удалось запустить помощник обновления.");
         UpdateStatus="Обновление проверено. Программа закроется и запустится снова.";ExitForUpdate?.Invoke();
     }
-    public string Page { get => page; set { if (Set(ref page, value)) { SelectedApps.Clear(); Query = ""; Filter = "Все"; foreach (var n in new[] { nameof(IsHome), nameof(IsList), nameof(IsQueue), nameof(IsSettings), nameof(IsSearch), nameof(IsPurchases), nameof(Title), nameof(Subtitle), nameof(VisibleApps), nameof(EmptyText), nameof(QueryHint), nameof(RefreshCaption), nameof(IsSaved), nameof(CanSaveView) }) Changed(n); RequestLibraryRefresh(); } } }
+    public string Page { get => page; set { if (Set(ref page, value)) { SelectedApps.Clear(); Query = ""; Filter = "Все"; foreach (var n in new[] { nameof(IsHome), nameof(IsList), nameof(IsQueue), nameof(IsSettings), nameof(IsSearch), nameof(IsPurchases), nameof(Title), nameof(Subtitle), nameof(VisibleApps), nameof(EmptyText), nameof(QueryHint), nameof(RefreshCaption) }) Changed(n); RequestLibraryRefresh(); } } }
     public string Title => Page;
-    public string Subtitle => Page switch { "Главная" => "Ваши приложения. Ваш iPhone. Всё в одном месте.", "Библиотека Apple ID" => "История приложений выбранного Apple ID на всех его устройствах. Загружается автоматически.", "Сохранённые приложения" => "Ваши сохранённые версии. Выберите приложение и подключённый iPhone для установки.", "IPA-файлы" => "Локальные пакеты и последовательная установка на устройство.", "Загрузки" => "Очередь сохраняется при закрытии программы.", "Настройки" => "Аккаунты, хранилище и состояние компонентов.", "Поиск в App Store" => "Каталог Apple. Наличие в поиске не подтверждает право загрузки.", _ => "Данные последнего успешного сканирования iPhone." };
-    public bool IsSaved => Page == "Сохранённые приложения";
-    public bool CanSaveView => !IsSaved;
+    public string Subtitle => Page switch { "Главная" => "Ваши приложения. Ваш iPhone. Всё в одном месте.", "Библиотека Apple ID" => "История приложений выбранного Apple ID на всех его устройствах. Загружается автоматически.", "IPA-файлы" => "Локальные пакеты и последовательная установка на устройство.", "Загрузки" => "Очередь сохраняется при закрытии программы.", "Настройки" => "Аккаунты, хранилище и состояние компонентов.", "Поиск в App Store" => "Каталог Apple. Наличие в поиске не подтверждает право загрузки.", _ => "Данные последнего успешного сканирования iPhone." };
     public bool IsHome => Page == "Главная"; public bool IsQueue => Page == "Загрузки"; public bool IsSettings => Page == "Настройки"; public bool IsList => !IsHome && !IsQueue && !IsSettings; public bool IsSearch => Page == "Поиск в App Store"; public bool IsPurchases => Page == "Библиотека Apple ID";
     public bool Busy { get => busy; set { Set(ref busy, value); CommandManager.InvalidateRequerySuggested(); } }
     public string Notice { get => notice; set => Set(ref notice, value); }
@@ -179,15 +170,15 @@ public sealed class MainViewModel : Observable
     public string Connection => ActiveDevice == null ? "Ожидание устройства" : "Устройство обнаружено";
     public string AppCount => deviceScanned ? installed.Count.ToString() : "—";
     public string LocalCount => Local.Count.ToString(); public string PurchaseCount => purchases.Count.ToString();
-    public string EmptyText => VisibleApps.Count > 0 ? "" : IsSaved ? "Выберите приложение в списке и нажмите «Сохранить в программу» или импортируйте IPA сюда." : IsPurchases ? ActiveAccount == null ? "Добавьте Apple ID в настройках, чтобы загрузить историю приложений." : Busy ? "Загружается история приложений Apple ID…" : !HasNoQuery ? "В вашей библиотеке нет приложений с таким названием." : "История пока пуста или недоступна. Нажмите «Обновить список», чтобы повторить запрос." : "Нет данных для отображения. Обновите список, измените фильтр или импортируйте IPA.";
+    public string EmptyText => VisibleApps.Count > 0 ? "" : IsPurchases ? ActiveAccount == null ? "Добавьте Apple ID в настройках, чтобы загрузить историю приложений." : Busy ? "Загружается история приложений Apple ID…" : !HasNoQuery ? "В вашей библиотеке нет приложений с таким названием." : "История пока пуста или недоступна. Нажмите «Обновить список», чтобы повторить запрос." : "Нет данных для отображения. Обновите список, измените фильтр или импортируйте IPA.";
     public List<ApplicationRecord> VisibleApps
     {
-        get { IEnumerable<ApplicationRecord> source = Page switch { "Сохранённые приложения" => SavedApps, "IPA-файлы" => Local, "Библиотека Apple ID" => purchases, "Поиск в App Store" => catalog, _ => installed }; return source.Where(a => (Filter == "Все" || a.Status == Filter) && (a.Name.Contains(Query.Trim(), StringComparison.CurrentCultureIgnoreCase) || !IsPurchases && (a.BundleId.Contains(Query.Trim(), StringComparison.OrdinalIgnoreCase) || a.Artist.Contains(Query.Trim(), StringComparison.CurrentCultureIgnoreCase) || a.StoreId.Contains(Query.Trim())))).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); }
+        get { IEnumerable<ApplicationRecord> source = Page switch { "IPA-файлы" => Local, "Библиотека Apple ID" => purchases, "Поиск в App Store" => catalog, _ => installed }; return source.Where(a => (Filter == "Все" || a.Status == Filter) && (a.Name.Contains(Query.Trim(), StringComparison.CurrentCultureIgnoreCase) || !IsPurchases && (a.BundleId.Contains(Query.Trim(), StringComparison.OrdinalIgnoreCase) || a.Artist.Contains(Query.Trim(), StringComparison.CurrentCultureIgnoreCase) || a.StoreId.Contains(Query.Trim())))).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); }
     }
     void DeviceChanged() { foreach (var n in new[] { nameof(DeviceName), nameof(DeviceDetail), nameof(Memory), nameof(Connection), nameof(AppCount), nameof(DeviceAccountText) }) Changed(n); }
     void DataChanged() { Changed(nameof(VisibleApps)); Changed(nameof(EmptyText)); Changed(nameof(LocalCount)); Changed(nameof(PurchaseCount)); DeviceChanged(); }
     void LoadPurchases() { purchases.Clear(); if (account != null && db.Read("purchases-source-" + account.Id, 0) == 2) purchases.AddRange(db.Read("purchases-" + account.Id, new List<ApplicationRecord>())); RefreshMatch(); }
-    void RefreshMatch() { Versions.Match(purchases, deviceScanned ? installed : null); Versions.Match(SavedApps, deviceScanned ? installed : null); foreach (var app in SavedApps.Where(x => !File.Exists(x.Path))) app.Status = "Файл не найден"; DataChanged(); }
+    void RefreshMatch() { Versions.Match(purchases, deviceScanned ? installed : null); DataChanged(); }
     async Task Run(Func<Task> action) { if (Busy) return; Busy = true; ActivityProgress = 0; try { await action(); } catch (Exception e) { Notice = SafeLog.Describe(e); SafeLog.Append(db.Root, Notice); } finally { Busy = false; Changed(nameof(ErrorLog)); Changed(nameof(EmptyText)); TryRefreshLibrary(); } }
     void RequestLibraryRefresh()
     {
@@ -217,8 +208,8 @@ public sealed class MainViewModel : Observable
     async Task RestoreLibraryIcons()
     {
         var saved = ActiveAccount; var library = purchases.ToList();
-        await store.FillIcons(library.Concat(Local).Concat(SavedApps).ToList(), Region, lifetime.Token);
-        if (saved != null && db.Read("purchases-source-" + saved.Id, 0) == 2) db.Write("purchases-" + saved.Id, library); db.Write("local", Local.ToList()); db.Write("saved-apps", SavedApps.ToList());
+        await store.FillIcons(library.Concat(Local).ToList(), Region, lifetime.Token);
+        if (saved != null && db.Read("purchases-source-" + saved.Id, 0) == 2) db.Write("purchases-" + saved.Id, library); db.Write("local", Local.ToList());
     }
     async Task ScanDevice()
     {
@@ -253,58 +244,8 @@ public sealed class MainViewModel : Observable
         catch (Exception e) when (e is ManagerException or OperationCanceledException or System.ComponentModel.Win32Exception) { nextConnectionAttempt = DateTime.UtcNow.AddSeconds(10); }
         finally { checkingConnection = false; }
     }
-    async Task RefreshCurrent() { if (IsPurchases) { var selected = ActiveAccount ?? throw new ManagerException("Добавьте Apple ID в настройках."); await RefreshPurchases(selected); } else if (IsSearch) { catalog = (await store.Search(Query, Region, lifetime.Token)).ToList(); DataChanged(); Notice = $"Apple вернула результатов: {catalog.Count}."; } else if (IsSettings) { Diagnostics = tools.Diagnose(); Notice = "Диагностика обновлена."; } else if (Page == "IPA-файлы" || IsSaved) { var list = IsSaved ? SavedApps : Local; foreach (var a in list) a.Status = File.Exists(a.Path) ? "IPA на ПК" : "Файл не найден"; await store.FillIcons(list.ToList(), Region, lifetime.Token); db.Write(IsSaved ? "saved-apps" : "local", list.ToList()); RefreshMatch(); } else await ScanDevice(); }
-    async Task ImportFiles()
-    {
-        var saveHere = IsSaved;
-        var picker = new OpenFileDialog { Filter = "Приложения iPhone (*.ipa)|*.ipa", Multiselect = true }; if (picker.ShowDialog() != true) return;
-        int success = 0; var errors = new List<string>(); var target = saveHere ? SavedApps : Local;
-        foreach (var path in picker.FileNames)
-        {
-            try { var app = await Task.Run(() => IpaPackages.Import(path, saveHere ? SavedFolder : Folder)); if (!target.Any(x => x.Path == app.Path)) target.Add(app); success++; }
-            catch (Exception e) { errors.Add(SafeLog.Describe(e)); }
-        }
-        await store.FillIcons(target.ToList(), Region, lifetime.Token); db.Write(saveHere ? "saved-apps" : "local", target.ToList());
-        Page = saveHere ? "Сохранённые приложения" : "IPA-файлы"; RefreshMatch(); Notice = $"Обработано IPA: {success}." + (errors.Count > 0 ? " Ошибок: " + errors.Count + ". " + errors[0] : "");
-    }
-    async Task PreserveCopy(ApplicationRecord source)
-    {
-        var copy = await Task.Run(() => IpaPackages.Preserve(source, SavedFolder));
-        if (!SavedApps.Any(x => x.Path == copy.Path)) SavedApps.Add(copy);
-        db.Write("saved-apps", SavedApps.ToList()); RefreshMatch();
-    }
-    async Task ExportSelectedIpa()
-    {
-        if (SelectedApps.Count != 1) throw new ManagerException("Выберите одно приложение для экспорта IPA.");
-        var selected = SelectedApps[0];
-        var source = selected.Path.Length > 0 ? selected : IpaPackages.FindLocalCopy(selected, SavedApps.Concat(Local));
-        if (source == null || !File.Exists(source.Path)) throw new ManagerException("IPA выбранного приложения ещё не сохранён на ПК. Нажмите «Сохранить в программу» или импортируйте нужную версию IPA.");
-        var dialog = new SaveFileDialog { Title = "Экспорт IPA", Filter = "Приложение iPhone (*.ipa)|*.ipa", DefaultExt = ".ipa", AddExtension = true, OverwritePrompt = true, FileName = IpaPackages.ExportName(source) };
-        if (dialog.ShowDialog() != true) return;
-        var target = System.IO.Path.GetFullPath(dialog.FileName);
-        if (!target.Equals(System.IO.Path.GetFullPath(source.Path), StringComparison.OrdinalIgnoreCase) && Local.Concat(SavedApps).Any(a => a.Path.Length > 0 && System.IO.Path.GetFullPath(a.Path).Equals(target, StringComparison.OrdinalIgnoreCase)))
-            throw new ManagerException("Это IPA другого приложения в хранилище программы. Выберите другое имя или папку для экспорта.");
-        Notice = "Экспортирую IPA…";
-        await Task.Run(() => IpaPackages.Export(source, target, overwrite: true));
-        Notice = "IPA экспортирован: " + System.IO.Path.GetFileName(target) + ".";
-    }
-    async Task PreserveSelected()
-    {
-        if (SelectedApps.Count == 0) throw new ManagerException("Выберите приложение, которое хотите сохранить.");
-        var local = new List<ApplicationRecord>(); var pending = new List<Job>();
-        foreach (var selected in SelectedApps.ToList())
-        {
-            var copy = selected.Path.Length > 0 ? selected : IpaPackages.FindLocalCopy(selected, Local.Concat(SavedApps));
-            if (copy != null) { local.Add(copy); continue; }
-            if (selected.StoreId.Length == 0) throw new ManagerException("На ПК нет IPA установленной версии. Сначала импортируйте её IPA или скачайте доступную версию из библиотеки Apple ID. Копирование установленного приложения с iPhone не выполняется.");
-            var owner = ActiveAccount ?? throw new ManagerException("Выберите Apple ID для получения IPA.");
-            pending.Add(new() { Kind = "Сохранение", App = selected, AccountId = owner.Id });
-        }
-        foreach (var copy in local) await PreserveCopy(copy);
-        if (pending.Count == 0) { Page = "Сохранённые приложения"; Notice = $"Сохранено приложений: {local.Count}. Выберите нужное и подключите iPhone для установки."; return; }
-        foreach (var job in pending) Jobs.Add(job);
-        PersistJobs(); Page = "Загрузки"; _ = ProcessQueue();
-    }
+    async Task RefreshCurrent() { if (IsPurchases) { var selected = ActiveAccount ?? throw new ManagerException("Добавьте Apple ID в настройках."); await RefreshPurchases(selected); } else if (IsSearch) { catalog = (await store.Search(Query, Region, lifetime.Token)).ToList(); DataChanged(); Notice = $"Apple вернула результатов: {catalog.Count}."; } else if (IsSettings) { Diagnostics = tools.Diagnose(); Notice = "Диагностика обновлена."; } else if (Page == "IPA-файлы") { foreach (var a in Local) a.Status = File.Exists(a.Path) ? "Локальный IPA" : "Файл не найден"; await store.FillIcons(Local.ToList(), Region, lifetime.Token); db.Write("local", Local.ToList()); DataChanged(); } else await ScanDevice(); }
+    async Task ImportFiles() { var picker = new OpenFileDialog { Filter = "Приложения iPhone (*.ipa)|*.ipa", Multiselect = true }; if (picker.ShowDialog() != true) return; int success = 0; var errors = new List<string>(); foreach (var path in picker.FileNames) { try { var app = await Task.Run(() => IpaPackages.Import(path, Folder)); if (!Local.Any(x => x.Path == app.Path)) Local.Add(app); success++; } catch (Exception e) { errors.Add(SafeLog.Describe(e)); } } await store.FillIcons(Local.ToList(), Region, lifetime.Token); db.Write("local", Local.ToList()); Page = "IPA-файлы"; DataChanged(); Notice = $"Обработано IPA: {success}." + (errors.Count > 0 ? " Ошибок: " + errors.Count + ". " + errors[0] : ""); }
     async Task LoginAccount()
     {
         var address = Email.Trim();
@@ -331,10 +272,9 @@ public sealed class MainViewModel : Observable
                 var app = selected;
                 if (!install && app.Path.Length > 0) continue;
                 if (install && app.Path.Length == 0 && app.StoreId.Length == 0)
-                    app = Local.Concat(SavedApps).FirstOrDefault(x => x.BundleId == selected.BundleId && x.Version == selected.Version && File.Exists(x.Path)) ?? throw new ManagerException("Для этого приложения сначала импортируйте соответствующий IPA или найдите его в библиотеке Apple ID.");
+                    app = Local.FirstOrDefault(x => x.BundleId == selected.BundleId && x.Version == selected.Version && File.Exists(x.Path)) ?? throw new ManagerException("Для этого приложения сначала импортируйте соответствующий IPA или найдите его в библиотеке Apple ID.");
                 if (app.Path.Length == 0 && ActiveAccount == null) throw new ManagerException("Выберите аккаунт для получения IPA.");
                 if (app.Path.Length == 0 && app.StoreId.Length == 0) throw new ManagerException("Для загрузки нужен App Store ID выбранного приложения.");
-                if (app.Path.Length > 0 && !File.Exists(app.Path)) throw new ManagerException("Файл IPA не найден. Импортируйте его заново.");
                 pending.Add(new() { Kind = install ? "Установка" : "Загрузка", App = app, AccountId = app.Path.Length > 0 ? app.AccountId : ActiveAccount!.Id, DeviceId = install ? ActiveDevice!.Id : "" });
             }
             if (pending.Count == 0) throw new ManagerException("Выбранные IPA уже находятся в локальном хранилище.");
@@ -355,8 +295,7 @@ public sealed class MainViewModel : Observable
                 {
                     var app = job.App; if (string.IsNullOrEmpty(app.Path)) { var a = Accounts.FirstOrDefault(x => x.Id == job.AccountId) ?? throw new ManagerException("Аккаунт удалён. Создайте задание с другим Apple ID."); activeDownload = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token); app = await store.Download(a, app, Folder, new Progress<double>(p => job.Progress = p), activeDownload.Token); activeDownload.Dispose(); activeDownload = null; if (!Local.Any(x => x.Path == app.Path)) Local.Add(app); db.Write("local", Local.ToList()); job.App = app; }
                     if (job.CancelRequested) { job.Status = "Отменено"; job.Detail = "Загрузка завершена; установка отменена до передачи пакета устройству."; continue; }
-                    if (job.Kind == "Сохранение") { job.Detail = "Сохраняю IPA в программу…"; await PreserveCopy(app); job.Detail = "IPA сохранён в «Сохранённые приложения». Его можно выбрать для установки на подключённый iPhone."; }
-                    else if (job.Kind == "Установка") { var d = (await deviceService.Scan(lifetime.Token)).FirstOrDefault(x => x.Id == job.DeviceId) ?? throw new ManagerException("Выбранный iPhone отключён. Подключите тот же телефон и повторите."); job.Detail = "Установка: отмена применится после безопасного завершения. Не отключайте USB."; await deviceService.Install(d, app, new Progress<double>(p => job.Progress = p)); job.Detail = "Наличие и версия подтверждены повторным чтением устройства. Запуск приложения проверьте на iPhone."; } else job.Detail = "IPA проверен и сохранён в локальной библиотеке."; job.Progress = 100; job.Status = "Завершено";
+                    if (job.Kind == "Установка") { var d = (await deviceService.Scan(lifetime.Token)).FirstOrDefault(x => x.Id == job.DeviceId) ?? throw new ManagerException("Выбранный iPhone отключён. Подключите тот же телефон и повторите."); job.Detail = "Установка: отмена применится после безопасного завершения. Не отключайте USB."; await deviceService.Install(d, app, new Progress<double>(p => job.Progress = p)); job.Detail = "Наличие и версия подтверждены повторным чтением устройства. Запуск приложения проверьте на iPhone."; } else job.Detail = "IPA проверен и сохранён в локальной библиотеке."; job.Progress = 100; job.Status = "Завершено";
                 }
                 catch (OperationCanceledException) { job.Status = "Отменено"; job.Detail = "Частичная загрузка удалена. При повторе загрузка начнётся заново."; }
                 catch (Exception e) { job.Status = "Ошибка"; job.Detail = SafeLog.Describe(e); SafeLog.Append(db.Root, job.Detail); }

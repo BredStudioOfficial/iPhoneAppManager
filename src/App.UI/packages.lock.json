@@ -67,7 +67,7 @@
       "app.infrastructure": {
         "type": "Project",
         "dependencies": {
-          "App.Core": "[0.2.6, )",
+          "App.Core": "[0.2.7, )",
           "Microsoft.Data.Sqlite": "[10.0.15, )",
           "SQLitePCLRaw.bundle_e_sqlite3": "[3.0.5, )"
         }
