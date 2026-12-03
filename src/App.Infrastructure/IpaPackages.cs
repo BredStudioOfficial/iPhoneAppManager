@@ -27,6 +27,23 @@ public static class IpaPackages
         catch (ManagerException) { throw; }
         catch (Exception e) when (e is InvalidDataException or FormatException or ArgumentException or IndexOutOfRangeException or OverflowException) { throw new ManagerException("Повреждённый или неподдерживаемый IPA / Info.plist."); }
     }
+    public static ApplicationRecord? FindLocalCopy(ApplicationRecord selected, IEnumerable<ApplicationRecord> copies)
+    {
+        return copies.FirstOrDefault(copy => File.Exists(copy.Path) &&
+            (selected.AccountId.Length == 0 || copy.AccountId == selected.AccountId) &&
+            (selected.Version.Length == 0 || copy.Version == selected.Version) &&
+            (selected.BundleId.Length > 0 ? copy.BundleId == selected.BundleId : selected.StoreId.Length > 0 && copy.StoreId == selected.StoreId));
+    }
+    public static ApplicationRecord Preserve(ApplicationRecord source, string folder)
+    {
+        if (!File.Exists(source.Path)) throw new ManagerException("Файл IPA не найден. Импортируйте его или скачайте приложение через Apple ID.");
+        var actual = Inspect(source.Path);
+        if (source.BundleId.Length > 0 && actual.BundleId != source.BundleId) throw new ManagerException("Файл IPA относится к другому приложению. Сохранение отменено.");
+        if (source.Version.Length > 0 && actual.Version != source.Version) throw new ManagerException("На ПК найден IPA другой версии. Сохранение отменено.");
+        var saved = Import(source.Path, folder);
+        saved.AccountId = source.AccountId; saved.AccountLabel = source.AccountLabel; saved.StoreId = source.StoreId; saved.Icon = source.Icon;
+        saved.Status = "Сохранено в программе"; return saved;
+    }
     public static ApplicationRecord Import(string source, string folder)
     {
         var app = Inspect(source); Directory.CreateDirectory(folder);
