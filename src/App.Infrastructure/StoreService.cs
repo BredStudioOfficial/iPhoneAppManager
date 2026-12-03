@@ -7,6 +7,7 @@ namespace App.Infrastructure;
 
 public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecretStore secrets, string root, HttpClient? catalogClient = null, IconCache? artworkCache = null) : IStoreService, IDownloadService
 {
+    public event Action<string>? LoginStatus;
     readonly SemaphoreSlim gate = new(1, 1);
     readonly HttpClient http = catalogClient ?? new() { Timeout = TimeSpan.FromSeconds(45) };
     readonly IconCache artwork = artworkCache ?? new(Path.Combine(root, "icons"));
@@ -21,10 +22,10 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
     {
         return await Session(account, async home =>
         {
-            var r = await ConsoleLogin.Run(tools.Find("ipatool"), ["auth", "login", "-e", account.Label, "--format", "json"], home, prompt, ct);
+            var r = await ConsoleLogin.Run(tools.Find("ipatool"), ["auth", "login", "-e", account.Label, "--format", "json"], home, prompt, ct, new Progress<string>(message => LoginStatus?.Invoke(message)));
             if (r.Code != 0) throw new ManagerException(r.Output);
-            var info = await runner.Checked(tools.Find("ipatool"), ["auth", "info", "--format", "json"], ct, 45, home);
-            var j = ParseJson(info);
+            if (!File.Exists(Path.Combine(home, ".ipatool", "account"))) throw new ManagerException("Сессия Apple ID не сохранена. Повторите вход.");
+            var j = ParseJson(r.Output);
             if (!j.TryGetProperty("success", out var ok) || ok.ValueKind != JsonValueKind.True) throw new ManagerException("Apple ID не подтвердил авторизацию.");
             return ResolveAccountRegion(account, j);
         }, ct);

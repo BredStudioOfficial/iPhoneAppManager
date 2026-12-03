@@ -47,6 +47,7 @@ public sealed class MainViewModel : Observable
         Accounts.CollectionChanged+=(_,_)=>{Changed(nameof(HasAccounts));Changed(nameof(HasNoAccounts));};
         tools = new(System.IO.Path.Combine(db.Root, "components")); var runner = new ProcessRunner(); deviceService = new(tools, runner); store = new(tools, runner, secrets, db.Root);
         this.libraryService = libraryService ?? store;
+        store.LoginStatus += message => Notice = message;
         var profiles = System.IO.Path.Combine(db.Root, "accounts"); if (System.IO.Directory.Exists(profiles)) foreach (var dir in System.IO.Directory.GetDirectories(profiles)) secrets.Seal(dir);
         foreach (var a in db.Read("accounts", new List<Account>())) Accounts.Add(a);
         account = Accounts.FirstOrDefault(x => x.Id == db.Read("active-account", "")) ?? Accounts.FirstOrDefault();

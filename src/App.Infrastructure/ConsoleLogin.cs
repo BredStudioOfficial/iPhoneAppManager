@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
+using System.Text.Json;
 using Microsoft.Win32.SafeHandles;
 using App.Core;
 
@@ -34,9 +35,30 @@ public static class ConsoleLogin
         if (s.Length > 0 && !s.Any(c => char.IsWhiteSpace(c) || c == '\"')) return s;
         return "\"" + Regex.Replace(s, @"(\\*)\""", m => new string('\\', m.Groups[1].Length * 2 + 1) + "\"").TrimEnd('\\') + new string('\\', s.Reverse().TakeWhile(c => c == '\\').Count() * 2) + "\"";
     }
-    public static async Task<ToolResult> Run(string exe, IEnumerable<string> args, string profile, Func<string, Task<string?>> prompt, CancellationToken ct)
+    public static string ReadLoginResult(string terminal)
+    {
+        var clean = Regex.Replace(terminal, @"\x1B\[[0-?]*[ -/]*[@-~]", "");
+        if (clean.Contains("could not save account", StringComparison.OrdinalIgnoreCase)) throw new ManagerException("Не удалось сохранить сессию Apple ID.");
+        var end = clean.LastIndexOf('}');
+        for (var start = end < 0 ? -1 : clean.LastIndexOf('{', end); start >= 0; start = start == 0 ? -1 : clean.LastIndexOf('{', start - 1))
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(clean[start..(end + 1)].Replace("\r", "").Replace("\n", ""));
+                var info = doc.RootElement;
+                if (!info.TryGetProperty("success", out var success) || success.ValueKind != JsonValueKind.True) continue;
+                var region = StoreService.ResolveAccountRegion(new("", "", ""), info).Region;
+                // Only these two non-secret fields may leave the terminal reader.
+                return JsonSerializer.Serialize(new { success = true, storefront = region });
+            }
+            catch (JsonException) { }
+        }
+        throw new ManagerException("Компонент не подтвердил успешный вход Apple ID.");
+    }
+    public static async Task<ToolResult> Run(string exe, IEnumerable<string> args, string profile, Func<string, Task<string?>> prompt, CancellationToken ct, IProgress<string>? progress = null)
     {
         IntPtr inputRead = IntPtr.Zero, inputWrite = IntPtr.Zero, outputRead = IntPtr.Zero, outputWrite = IntPtr.Zero, pc = IntPtr.Zero, attributes = IntPtr.Zero, env = IntPtr.Zero;
+        progress?.Report("Подготавливаю защищённый вход Apple ID…");
         var pi = new ProcessInfo();
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(ct); limit.CancelAfter(TimeSpan.FromMinutes(5));
         try
@@ -68,17 +90,20 @@ public static class ConsoleLogin
                     {
                         if (captured.Length + count > 2 * 1024 * 1024) { TerminateProcess(pi.Process, 1); throw new ManagerException("Ответ входа превысил допустимый размер."); }
                         captured.Append(buffer, 0, count);
-                        var text = Regex.Replace(captured.ToString(), @"\x1B\[[0-?]*[ -/]*[@-~]", "");
+                        var tailStart = Math.Max(0, captured.Length - 8192);
+                        var text = Regex.Replace(captured.ToString(tailStart, captured.Length - tailStart), @"\x1B\[[0-?]*[ -/]*[@-~]", "");
                         string? question = null;
                         if (!passwordSent && text.Contains("Enter password:", StringComparison.OrdinalIgnoreCase)) { passwordSent = true; question = "Пароль Apple ID"; }
                         else if (!codeSent && text.Contains("Enter 2FA code:", StringComparison.OrdinalIgnoreCase)) { codeSent = true; question = "Код двухфакторной аутентификации"; }
                         if (question != null)
                         {
+                            progress?.Report(question == "Пароль Apple ID" ? "Введите пароль Apple ID." : "Apple запросила код 2FA. Подтвердите вход на доверенном устройстве.");
                             var secret = await prompt(question).WaitAsync(limit.Token);
                             if (secret is null) { TerminateProcess(pi.Process, 1); throw new OperationCanceledException(); }
                             if (secret.Contains('\r') || secret.Contains('\n') || secret.Any(c => char.IsControl(c))) throw new ManagerException("Недопустимый символ в данных входа.");
                             var bytes = Encoding.UTF8.GetBytes(secret + "\r");
                             try { await input.WriteAsync(bytes, limit.Token); await input.FlushAsync(limit.Token); } finally { System.Security.Cryptography.CryptographicOperations.ZeroMemory(bytes); }
+                            progress?.Report(question == "Пароль Apple ID" ? "Данные переданы компоненту Apple. Ожидаю запрос 2FA…" : "Код передан Apple. Ожидаю подтверждение входа…");
                         }
                     }
                 }
@@ -89,7 +114,11 @@ public static class ConsoleLogin
             ClosePseudoConsole(pc); pc = IntPtr.Zero;
             await read; limit.Token.ThrowIfCancellationRequested();
             // Return only a classification; the terminal transcript can echo the 2FA code.
-            var raw = captured.ToString(); return new((int)exit, exit == 0 ? "success" : SafeLog.ToolError(raw));
+            var raw = captured.ToString();
+            if (exit != 0) return new((int)exit, SafeLog.ToolError(raw));
+            var result = ReadLoginResult(raw);
+            progress?.Report("Apple подтвердила вход. Сохраняю аккаунт…");
+            return new(0, result);
         }
         finally
         {
