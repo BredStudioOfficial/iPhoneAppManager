@@ -17,17 +17,25 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
         try { Directory.CreateDirectory(home); secrets.Unseal(home); return await action(home); }
         finally { try { secrets.Seal(home); } finally { gate.Release(); } }
     }
-    public async Task Login(Account account, Func<string, Task<string?>> prompt, CancellationToken ct)
+    public async Task<Account> Login(Account account, Func<string, Task<string?>> prompt, CancellationToken ct)
     {
-        await Session(account, async home =>
+        return await Session(account, async home =>
         {
             var r = await ConsoleLogin.Run(tools.Find("ipatool"), ["auth", "login", "-e", account.Label, "--format", "json"], home, prompt, ct);
             if (r.Code != 0) throw new ManagerException(r.Output);
             var info = await runner.Checked(tools.Find("ipatool"), ["auth", "info", "--format", "json"], ct, 45, home);
             var j = ParseJson(info);
             if (!j.TryGetProperty("success", out var ok) || ok.ValueKind != JsonValueKind.True) throw new ManagerException("Apple ID не подтвердил авторизацию.");
-            return true;
+            return ResolveAccountRegion(account, j);
         }, ct);
+    }
+    public static Account ResolveAccountRegion(Account account, JsonElement info)
+    {
+        if (info.ValueKind == JsonValueKind.Object && info.TryGetProperty("success", out var success) && success.ValueKind == JsonValueKind.True &&
+            info.TryGetProperty("storefront", out var storefront) && storefront.ValueKind == JsonValueKind.String &&
+            Regex.IsMatch(storefront.GetString() ?? "", @"\A[a-zA-Z]{2}\z"))
+            return account with { Region = storefront.GetString()!.ToLowerInvariant() };
+        return account;
     }
     public Task Forget(Account account) => Session(account, home => { Directory.Delete(home, true); return Task.FromResult(true); }, CancellationToken.None);
     public async Task<IReadOnlyList<ApplicationRecord>> Purchases(Account account, CancellationToken ct)
@@ -49,7 +57,7 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
     }
     public async Task SearchMetadata(IList<ApplicationRecord> apps, string region, CancellationToken ct)
     {
-        if (!Regex.IsMatch(region, @"^[a-zA-Z]{2}$")) throw new ManagerException("Регион должен состоять из двух латинских букв.");
+        if (!Regex.IsMatch(region, @"^[a-zA-Z]{2}$")) return; // Preserve purchase history even when Apple did not expose a country.
         foreach (var batch in apps.Where(x => Regex.IsMatch(x.StoreId, @"^\d+$")).Chunk(100))
         {
             using var response = await http.GetAsync("https://itunes.apple.com/lookup?entity=software&country=" + region + "&id=" + string.Join(',', batch.Select(x => x.StoreId)), ct); response.EnsureSuccessStatusCode();
@@ -100,7 +108,7 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
     }
     public async Task<IReadOnlyList<ApplicationRecord>> Search(string term, string region, CancellationToken ct)
     {
-        if (!Regex.IsMatch(region, @"^[a-zA-Z]{2}$")) throw new ManagerException("Некорректный регион магазина.");
+        if (!Regex.IsMatch(region, @"^[a-zA-Z]{2}$")) throw new ManagerException("Регион магазина не определён. Укажите его в настройках Apple ID → «Указать регион вручную».");
         using var response = await http.GetAsync("https://itunes.apple.com/search?entity=software&limit=50&country=" + region + "&term=" + Uri.EscapeDataString(term), ct); response.EnsureSuccessStatusCode();
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct)); var apps = new List<ApplicationRecord>();
         foreach (var j in doc.RootElement.GetProperty("results").EnumerateArray())

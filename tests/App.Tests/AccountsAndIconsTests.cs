@@ -50,5 +50,26 @@ public sealed class AccountsAndIconsTests : IDisposable
     [Fact] public async Task InstalledArtworkLookupNeverOverwritesInstalledVersion() { var handler = new Handler(request => request.RequestUri!.Host == "itunes.apple.com" ? new(HttpStatusCode.OK) { Content = new StringContent("{\"results\":[{\"bundleId\":\"com.test\",\"version\":\"99.0\",\"trackName\":\"Catalog name\",\"artworkUrl100\":\"https://is1-ssl.mzstatic.com/icon.png\"}]}", Encoding.UTF8, "application/json") } : new(HttpStatusCode.OK) { Content = new ByteArrayContent(png) }); using var client = new HttpClient(handler); var store = new StoreService(new MissingTools(), new(), new SecretStore(), root, client, new IconCache(root, client)); var app = new ApplicationRecord { BundleId = "com.test", Name = "Installed name", Version = "1.2" }; Assert.Equal(1, await store.FillIcons(new[] { app }, "ru", CancellationToken.None)); Assert.Equal("1.2", app.Version); Assert.Equal("Installed name", app.Name); Assert.True(File.Exists(app.Icon)); Assert.Equal(2, handler.Calls); }
     [Fact] public async Task MissingCatalogAppDoesNotBreakInstalledList() { var handler = new Handler(_ => new(HttpStatusCode.OK) { Content = new StringContent("{\"results\":[]}") }); using var client = new HttpClient(handler); var app = new ApplicationRecord { BundleId = "com.removed", Version = "1" }; var store = new StoreService(new MissingTools(), new(), new SecretStore(), root, client, new IconCache(root, client)); Assert.Equal(0, await store.FillIcons(new[] { app }, "ru", CancellationToken.None)); Assert.Equal("1", app.Version); }
     [Fact] public async Task IpaArtworkLoadsWithoutAnyNetwork() { var path = Path.Combine(root, "test.ipa"); using (var zip = System.IO.Compression.ZipFile.Open(path, System.IO.Compression.ZipArchiveMode.Create)) { var e = zip.CreateEntry("Payload/Test.app/Info.plist"); using (var w = new StreamWriter(e.Open())) w.Write("<plist><dict/></plist>"); var icon = zip.CreateEntry("iTunesArtwork"); using var data = icon.Open(); data.Write(png); } var handler = new Handler(_ => throw new Exception("Unexpected network")); using var client = new HttpClient(handler); var iconPath = await new IconCache(root, client).Get(new() { BundleId = "com.test", Path = path }, CancellationToken.None); Assert.True(File.Exists(iconPath)); Assert.Equal(0, handler.Calls); }
+    [Theory]
+    [InlineData("{\"success\":true,\"storefront\":\"TR\"}", "tr")]
+    [InlineData("{\"success\":true,\"storefront\":\"us\"}", "us")]
+    [InlineData("{\"success\":true}", "")]
+    [InlineData("{\"success\":true,\"storefront\":\"143469-16,29\"}", "")]
+    [InlineData("{\"success\":true,\"storefront\":null}", "")]
+    [InlineData("{\"success\":false,\"storefront\":\"RU\"}", "")]
+    public void AccountCountryComesFromSuccessfulAuthInfo(string json, string expected)
+    {
+        var original = new Account("stable-id", "owner@example.invalid", "");
+        var resolved = StoreService.ResolveAccountRegion(original, StoreService.ParseJson(json));
+        Assert.Equal(expected, resolved.Region); Assert.Equal(original.Id, resolved.Id); Assert.Equal(original.Label, resolved.Label);
+    }
+    [Fact] public void MissingCountryPreservesSavedRegion() => Assert.Equal("tr", StoreService.ResolveAccountRegion(new("id", "owner@example.invalid", "tr"), StoreService.ParseJson("{\"success\":true}")).Region);
+    [Fact] public async Task UnknownCountryDoesNotDiscardPurchaseMetadataInput()
+    {
+        var app = new ApplicationRecord { StoreId = "123", Name = "Purchased" };
+        var service = new StoreService(new MissingTools(), new(), new SecretStore(), root);
+        await service.SearchMetadata(new[] { app }, "", CancellationToken.None);
+        Assert.Equal("Purchased", app.Name);
+    }
     sealed class MissingTools : IToolManager { public string Find(string tool) => throw new Exception("Unexpected tool invocation"); public string Diagnose() => ""; public Task Setup(IProgress<double> progress, CancellationToken ct) => throw new NotSupportedException(); }
 }

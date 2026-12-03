@@ -38,7 +38,7 @@ public sealed class MainViewModel : Observable
     public List<ApplicationRecord> SelectedApps { get; set; } = new();
     public Job? SelectedJob { get; set; }
     public Func<string, bool, Task<string?>> Prompt { get; set; } = (_, _) => Task.FromResult<string?>(null);
-    string page = "Главная", notice = "Подключите iPhone по USB или импортируйте локальный IPA.", query = "", folder = "", email = "", region = "ru", diagnostics = "", filter = "Все";
+    string page = "Главная", notice = "Подключите iPhone по USB или импортируйте локальный IPA.", query = "", folder = "", email = "", region = "", diagnostics = "", filter = "Все";
     bool busy; Account? account; Device? device;
     public MainViewModel()
     {
@@ -48,6 +48,7 @@ public sealed class MainViewModel : Observable
         foreach (var a in db.Read("accounts", new List<Account>())) Accounts.Add(a);
         account = Accounts.FirstOrDefault(x => x.Id == db.Read("active-account", "")) ?? Accounts.FirstOrDefault();
         if (account != null) region = account.Region;
+        manualRegionCode = region;
         deviceAccountLinks = db.Read("device-account-links", new Dictionary<string, string>());
         folder = db.Read("folder", System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "iPhone App Manager", "IPA"));
         foreach (var a in db.Read("local", new List<ApplicationRecord>())) Local.Add(a);
@@ -59,6 +60,7 @@ public sealed class MainViewModel : Observable
         Scan = new RelayCommand(_ => _ = Run(ScanDevice), () => !Busy);
         Import = new RelayCommand(_ => _ = Run(ImportFiles), () => !Busy);
         Setup = new RelayCommand(_ => _ = Run(async () => { Notice = "Загрузка и проверка компонентов…"; await tools.Setup(new Progress<double>(p => ActivityProgress = p), lifetime.Token); Diagnostics = tools.Diagnose(); Notice = "Компоненты проверены и подготовлены."; }), () => !Busy && !queueRunning);
+        ApplyRegion = new RelayCommand(_ => { try { ApplyManualRegion(); } catch (Exception e) { Notice = SafeLog.Describe(e); } }, () => !Busy && !queueRunning);
         Login = new RelayCommand(_ => _ = Run(LoginAccount), () => !Busy && !queueRunning);
         Forget = new RelayCommand(_ => _ = Run(ForgetAccount), () => !Busy && !queueRunning && ActiveAccount != null);
         LinkAccount = new RelayCommand(_ => LinkCurrentAccount(), () => !Busy && !queueRunning && ActiveDevice != null && ActiveAccount != null);
@@ -77,6 +79,7 @@ public sealed class MainViewModel : Observable
     public ICommand Import { get; }
     public ICommand Setup { get; }
     public ICommand Login { get; }
+    public ICommand ApplyRegion { get; }
     public ICommand Forget { get; }
     public ICommand LinkAccount { get; }
     public ICommand Download { get; }
@@ -116,10 +119,26 @@ public sealed class MainViewModel : Observable
     public string[] Filters => ["Все", "Отсутствует на iPhone", "Установлено", "Доступно обновление", "Не сопоставлено"];
     public string Folder { get => folder; set => Set(ref folder, value); }
     public string Email { get => email; set => Set(ref email, value); }
-    public string Region { get => region; set => Set(ref region, value); }
+    public string Region { get => region; private set { if (Set(ref region, value)) Changed(nameof(RegionStatus)); } }
+    string manualRegionCode = "";
+    public string ManualRegionCode { get => manualRegionCode; set => Set(ref manualRegionCode, value); }
+    public string RegionStatus => Region.Length == 0 ? "Регион определится при входе. Если Apple его не сообщит, укажите вручную." : "Регион магазина: " + Region.ToUpperInvariant();
+    void SaveAccount(Account updated)
+    {
+        var previous = Accounts.FirstOrDefault(x => x.Id == updated.Id);
+        if (previous == null) Accounts.Add(updated); else Accounts[Accounts.IndexOf(previous)] = updated;
+        db.Write("accounts", Accounts.ToList()); ActiveAccount = updated;
+    }
+    void ApplyManualRegion()
+    {
+        var code = ManualRegionCode.Trim().ToLowerInvariant();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(code, @"^[a-z]{2}$")) throw new ManagerException("Введите код страны двумя латинскими буквами, например ru, us или tr.");
+        if (ActiveAccount is { } current) SaveAccount(current with { Region = code }); else Region = code;
+        ManualRegionCode = code; Notice = "Регион каталога сохранён: " + code.ToUpperInvariant() + ".";
+    }
     public string Diagnostics { get => diagnostics; set => Set(ref diagnostics, value); }
     public string ErrorLog => File.Exists(System.IO.Path.Combine(db.Root, "events.log")) ? string.Join(Environment.NewLine, File.ReadLines(System.IO.Path.Combine(db.Root, "events.log")).TakeLast(40)) : "Ошибок пока не зарегистрировано.";
-    public Account? ActiveAccount { get => account; set { if (Set(ref account, value)) { db.Write("active-account", value?.Id ?? ""); if (value != null) Region = value.Region; LoadPurchases(); if (!Busy) _ = Run(RestoreLibraryIcons); } } }
+    public Account? ActiveAccount { get => account; set { if (Set(ref account, value)) { db.Write("active-account", value?.Id ?? ""); Region = value?.Region ?? ""; ManualRegionCode = Region; LoadPurchases(); if (!Busy) _ = Run(RestoreLibraryIcons); } } }
     public Device? ActiveDevice { get => device; set { if (updatingDevices && value == null) return; if (Set(ref device, value)) { installed.Clear(); deviceScanned = false; ApplyDeviceAccount(); RefreshMatch(); DeviceChanged(); if (value != null && !Busy) _ = Run(ReadDeviceApps); } } }
     public string DeviceAccountText => ActiveDevice == null ? "Apple ID: подключите iPhone." : ActiveDevice.StoreAppleId.Length > 0 ? $"Apple ID App Store по USB: {ActiveDevice.StoreAppleId}. Вход выполняется отдельно." : LinkedAccount() is { } a ? $"Apple ID по USB недоступен. Сохранённая привязка: {a.Label}." : "iPhone не предоставил Apple ID по USB. Войдите в настройках и свяжите аккаунт с iPhone.";
     string DeviceKey(Device d) => System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(d.Id)));
@@ -196,7 +215,16 @@ public sealed class MainViewModel : Observable
     }
     async Task RefreshCurrent() { if (IsPurchases) { if (ActiveAccount == null) throw new ManagerException("Добавьте Apple ID в настройках."); var selected = ActiveAccount; var list = await store.Purchases(selected, lifetime.Token); db.Write("purchases-" + selected.Id, list); if (ActiveAccount?.Id == selected.Id) { purchases.Clear(); purchases.AddRange(list); RefreshMatch(); } Notice = "История получена от Apple. Полнота зависит от ответа сервера; возможность повторной загрузки ещё не проверена."; } else if (IsSearch) { catalog = (await store.Search(Query, Region, lifetime.Token)).ToList(); DataChanged(); Notice = $"Apple вернула результатов: {catalog.Count}."; } else if (IsSettings) { Diagnostics = tools.Diagnose(); Notice = "Диагностика обновлена."; } else if (Page == "IPA-файлы") { foreach (var a in Local) a.Status = File.Exists(a.Path) ? "Локальный IPA" : "Файл не найден"; await store.FillIcons(Local.ToList(), Region, lifetime.Token); db.Write("local", Local.ToList()); DataChanged(); } else await ScanDevice(); }
     async Task ImportFiles() { var picker = new OpenFileDialog { Filter = "Приложения iPhone (*.ipa)|*.ipa", Multiselect = true }; if (picker.ShowDialog() != true) return; int success = 0; var errors = new List<string>(); foreach (var path in picker.FileNames) { try { var app = await Task.Run(() => IpaPackages.Import(path, Folder)); if (!Local.Any(x => x.Path == app.Path)) Local.Add(app); success++; } catch (Exception e) { errors.Add(SafeLog.Describe(e)); } } await store.FillIcons(Local.ToList(), Region, lifetime.Token); db.Write("local", Local.ToList()); Page = "IPA-файлы"; DataChanged(); Notice = $"Обработано IPA: {success}." + (errors.Count > 0 ? " Ошибок: " + errors.Count + ". " + errors[0] : ""); }
-    async Task LoginAccount() { if (!System.Text.RegularExpressions.Regex.IsMatch(Email, @"^[^\s@/\\]+@[^\s@/\\]+\.[^\s@/\\]+$")) throw new ManagerException("Введите адрес Apple ID."); if (!System.Text.RegularExpressions.Regex.IsMatch(Region, @"^[a-zA-Z]{2}$")) throw new ManagerException("Укажите регион магазина двумя латинскими буквами."); var a = Accounts.FirstOrDefault(x => x.Label.Equals(Email, StringComparison.OrdinalIgnoreCase)) ?? new Account(Guid.NewGuid().ToString("N"), Email.Trim(), Region.ToLowerInvariant()); await store.Login(a, title => Prompt(title, true), lifetime.Token); if (!Accounts.Contains(a)) Accounts.Add(a); db.Write("accounts", Accounts.ToList()); ActiveAccount = a; if (ActiveDevice != null) LinkCurrentAccount(); Notice = "Apple ID авторизован. Настройки iCloud на телефоне не изменялись."; }
+    async Task LoginAccount()
+    {
+        var address = Email.Trim();
+        if (!System.Text.RegularExpressions.Regex.IsMatch(address, @"^[^\s@/\\]+@[^\s@/\\]+\.[^\s@/\\]+$")) throw new ManagerException("Введите адрес Apple ID.");
+        var saved = Accounts.FirstOrDefault(x => x.Label.Equals(address, StringComparison.OrdinalIgnoreCase)) ?? new Account(Guid.NewGuid().ToString("N"), address, "");
+        var authenticated = await store.Login(saved, title => Prompt(title, true), lifetime.Token);
+        SaveAccount(authenticated);
+        if (ActiveDevice != null) LinkCurrentAccount();
+        Notice = Region.Length > 0 ? "Apple ID авторизован. Регион магазина: " + Region.ToUpperInvariant() + "." : "Apple ID авторизован. Apple не сообщила регион: для поиска укажите его в «Указать регион вручную».";
+    }
     async Task ForgetAccount() { if (ActiveAccount is not { } a) return; await store.Forget(a); Accounts.Remove(a); foreach (var key in deviceAccountLinks.Where(x => x.Value == a.Id).Select(x => x.Key).ToList()) deviceAccountLinks.Remove(key); db.Write("device-account-links", deviceAccountLinks); Changed(nameof(DeviceAccountText)); db.Delete("purchases-" + a.Id); db.Write("accounts", Accounts.ToList()); ActiveAccount = Accounts.FirstOrDefault(); Notice = "Локальные токены и кэш аккаунта удалены. Уже загруженные IPA сохранены."; }
     void SaveSettings() { db.Write("folder", Folder); }
     void Enqueue(bool install)
