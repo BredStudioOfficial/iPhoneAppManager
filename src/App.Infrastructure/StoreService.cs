@@ -43,17 +43,29 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
         return await Session(account, async home =>
         {
             var output = await runner.Checked(tools.Find("ipatool"), ["list-purchases", "--all", "--format", "json"], ct, 600, home);
-            var json = ParseJson(output); if (!json.TryGetProperty("apps", out var apps) || apps.ValueKind != JsonValueKind.Array) throw new ManagerException("Apple не вернула распознаваемую историю покупок. Сохранённая библиотека не изменена.");
-            var result = new List<ApplicationRecord>();
-            foreach (var item in apps.EnumerateArray())
-            {
-                string V(string key) => item.TryGetProperty(key, out var v) ? v.ToString() : "";
-                var kind = V("kind"); if (kind.Length > 0 && !kind.Contains("App", StringComparison.OrdinalIgnoreCase)) continue;
-                var id = V("id"); if (!Regex.IsMatch(id, @"^\d+$")) continue;
-                result.Add(new() { StoreId = id, Name = V("name"), AccountId = account.Id, AccountLabel = account.Label, Status = "Право повторной загрузки не проверено" });
-            }
-            var unique = result.DistinctBy(x => x.StoreId).ToList(); await SearchMetadata(unique, account.Region, ct); return (IReadOnlyList<ApplicationRecord>)unique;
+            var unique = ParsePurchaseHistory(output, account);
+            try { await SearchMetadata(unique, account.Region, ct); }
+            catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException || e is OperationCanceledException && !ct.IsCancellationRequested) { }
+            return (IReadOnlyList<ApplicationRecord>)unique;
         }, ct);
+    }
+    public static List<ApplicationRecord> ParsePurchaseHistory(string output, Account account)
+    {
+        var json = ParseJson(output);
+        if (json.TryGetProperty("success", out var success) && success.ValueKind != JsonValueKind.True || !json.TryGetProperty("apps", out var apps) || apps.ValueKind != JsonValueKind.Array)
+            throw new ManagerException("Apple не вернула распознаваемую историю покупок. Сохранённая библиотека не изменена.");
+        var result = new List<ApplicationRecord>();
+        foreach (var item in apps.EnumerateArray())
+        {
+            if (item.ValueKind != JsonValueKind.Object || !item.TryGetProperty("kind", out var kind) || kind.ValueKind != JsonValueKind.String)
+                throw new ManagerException("Ответ не похож на историю покупок. Результаты каталога не добавлены в библиотеку.");
+            if (kind.GetString() is not ("iOS App" or "iPhone App" or "iPad App")) continue;
+            string V(string key) => item.TryGetProperty(key, out var value) ? value.ToString() : "";
+            var id = V("id"); if (!Regex.IsMatch(id, @"\A[0-9]+\z")) continue;
+            var name = V("name");
+            result.Add(new() { StoreId = id, Name = name.Length > 0 ? name : "Приложение без названия", AccountId = account.Id, AccountLabel = account.Label, Status = "Право повторной загрузки не проверено" });
+        }
+        return result.DistinctBy(x => x.StoreId).ToList();
     }
     public async Task SearchMetadata(IList<ApplicationRecord> apps, string region, CancellationToken ct)
     {
@@ -67,7 +79,7 @@ public sealed class StoreService(IToolManager tools, ProcessRunner runner, ISecr
                 string V(string key) => item.TryGetProperty(key, out var v) ? v.ToString() : "";
                 var found = batch.FirstOrDefault(x => x.StoreId == V("trackId")); if (found == null) continue;
                 found.BundleId = V("bundleId"); found.Version = V("version"); found.MinimumIOS = V("minimumOsVersion"); found.Artist = V("artistName");
-                if (V("trackName").Length > 0) found.Name = V("trackName"); long.TryParse(V("fileSizeBytes"), out var size); found.Size = size;
+                if (found.Name.Length == 0 && V("trackName").Length > 0) found.Name = V("trackName"); long.TryParse(V("fileSizeBytes"), out var size); found.Size = size;
                 var icon = V("artworkUrl60"); if (Uri.TryCreate(icon, UriKind.Absolute, out var uri) && uri.Scheme == "https" && uri.Host.EndsWith(".mzstatic.com", StringComparison.OrdinalIgnoreCase)) found.Icon = icon;
             }
         }

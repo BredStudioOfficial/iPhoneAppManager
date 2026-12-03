@@ -71,5 +71,28 @@ public sealed class AccountsAndIconsTests : IDisposable
         await service.SearchMetadata(new[] { app }, "", CancellationToken.None);
         Assert.Equal("Purchased", app.Name);
     }
+    [Fact] public void PurchaseHistoryIncludesOnlyIosAppsAndDeduplicates()
+    {
+        var account = new Account("A", "owner@example.invalid");
+        var apps = StoreService.ParsePurchaseHistory("""
+            {"apps":[{"id":"1","kind":"iOS App","name":"Old name"},{"id":"1","kind":"iOS App","name":"New name"},{"id":"2","kind":"In-App Purchase","name":"Coins"},{"id":"3","kind":"Mac App","name":"Desktop"},{"id":"4","kind":"Book","name":"Book"},{"id":"bad","kind":"iOS App","name":"Bad ID"}]}
+            """, account);
+        var app = Assert.Single(apps); Assert.Equal("1", app.StoreId); Assert.Equal("Old name", app.Name); Assert.Equal("A", app.AccountId);
+    }
+    [Theory]
+    [InlineData("{\"apps\":[{\"id\":\"1\",\"name\":\"Global search result\"}]}")]
+    [InlineData("{\"success\":false,\"apps\":[]}")]
+    [InlineData("{\"results\":[{\"trackId\":1,\"trackName\":\"Catalog\"}]}")]
+    public void SearchOrFailurePayloadCannotReplaceHistory(string json) => Assert.Throws<ManagerException>(() => StoreService.ParsePurchaseHistory(json, new("A", "owner@example.invalid")));
+    [Fact] public async Task MetadataCannotAppendCatalogAppsOrRenameHistory()
+    {
+        var handler = new Handler(_ => new(HttpStatusCode.OK) { Content = new StringContent("""
+            {"results":[{"trackId":123,"trackName":"Renamed in catalog","bundleId":"com.purchased"},{"trackId":999,"trackName":"Never purchased","bundleId":"com.other"}]}
+            """) });
+        using var client = new HttpClient(handler);
+        var purchased = new List<ApplicationRecord> { new() { StoreId = "123", Name = "Original purchase name" } };
+        await new StoreService(new MissingTools(), new(), new SecretStore(), root, client).SearchMetadata(purchased, "us", CancellationToken.None);
+        var app = Assert.Single(purchased); Assert.Equal("123", app.StoreId); Assert.Equal("Original purchase name", app.Name);
+    }
     sealed class MissingTools : IToolManager { public string Find(string tool) => throw new Exception("Unexpected tool invocation"); public string Diagnose() => ""; public Task Setup(IProgress<double> progress, CancellationToken ct) => throw new NotSupportedException(); }
 }

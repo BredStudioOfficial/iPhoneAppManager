@@ -18,6 +18,8 @@ public sealed class RelayCommand(Action<object?> action, Func<bool>? enabled = n
 public sealed class MainViewModel : Observable
 {
     readonly Repository db = new(); readonly SecretStore secrets = new(); readonly ToolManager tools; readonly DeviceService deviceService; readonly StoreService store;
+    readonly IStoreService libraryService;
+    readonly HashSet<string> libraryAttempted = new(); string? pendingLibraryAccount;
     readonly List<ApplicationRecord> installed = new(), purchases = new(); List<ApplicationRecord> catalog = new();
     readonly CancellationTokenSource lifetime = new(); CancellationTokenSource? activeDownload; bool queueRunning, deviceScanned;
     readonly Dictionary<string, string> deviceAccountLinks;
@@ -40,10 +42,11 @@ public sealed class MainViewModel : Observable
     public Func<string, bool, Task<string?>> Prompt { get; set; } = (_, _) => Task.FromResult<string?>(null);
     string page = "Главная", notice = "Подключите iPhone по USB или импортируйте локальный IPA.", query = "", folder = "", email = "", region = "", diagnostics = "", filter = "Все";
     bool busy; Account? account; Device? device;
-    public MainViewModel()
+    public MainViewModel(IStoreService? libraryService = null)
     {
         Accounts.CollectionChanged+=(_,_)=>{Changed(nameof(HasAccounts));Changed(nameof(HasNoAccounts));};
         tools = new(System.IO.Path.Combine(db.Root, "components")); var runner = new ProcessRunner(); deviceService = new(tools, runner); store = new(tools, runner, secrets, db.Root);
+        this.libraryService = libraryService ?? store;
         var profiles = System.IO.Path.Combine(db.Root, "accounts"); if (System.IO.Directory.Exists(profiles)) foreach (var dir in System.IO.Directory.GetDirectories(profiles)) secrets.Seal(dir);
         foreach (var a in db.Read("accounts", new List<Account>())) Accounts.Add(a);
         account = Accounts.FirstOrDefault(x => x.Id == db.Read("active-account", "")) ?? Accounts.FirstOrDefault();
@@ -107,15 +110,18 @@ public sealed class MainViewModel : Observable
         _=System.Diagnostics.Process.Start(start)??throw new ManagerException("Не удалось запустить помощник обновления.");
         UpdateStatus="Обновление проверено. Программа закроется и запустится снова.";ExitForUpdate?.Invoke();
     }
-    public string Page { get => page; set { if (Set(ref page, value)) { SelectedApps.Clear(); Query = ""; Filter = "Все"; foreach (var n in new[] { nameof(IsHome), nameof(IsList), nameof(IsQueue), nameof(IsSettings), nameof(IsSearch), nameof(IsPurchases), nameof(Title), nameof(Subtitle), nameof(VisibleApps) }) Changed(n); } } }
+    public string Page { get => page; set { if (Set(ref page, value)) { SelectedApps.Clear(); Query = ""; Filter = "Все"; foreach (var n in new[] { nameof(IsHome), nameof(IsList), nameof(IsQueue), nameof(IsSettings), nameof(IsSearch), nameof(IsPurchases), nameof(Title), nameof(Subtitle), nameof(VisibleApps), nameof(EmptyText), nameof(QueryHint), nameof(RefreshCaption) }) Changed(n); RequestLibraryRefresh(); } } }
     public string Title => Page;
-    public string Subtitle => Page switch { "Главная" => "Ваши приложения. Ваш iPhone. Всё в одном месте.", "Библиотека Apple ID" => "История приобретений выбранного аккаунта. Доступность проверяется при загрузке.", "IPA-файлы" => "Локальные пакеты и последовательная установка на устройство.", "Загрузки" => "Очередь сохраняется при закрытии программы.", "Настройки" => "Аккаунты, хранилище и состояние компонентов.", "Поиск в App Store" => "Каталог Apple. Наличие в поиске не подтверждает право загрузки.", _ => "Данные последнего успешного сканирования iPhone." };
+    public string Subtitle => Page switch { "Главная" => "Ваши приложения. Ваш iPhone. Всё в одном месте.", "Библиотека Apple ID" => "История приложений выбранного Apple ID на всех его устройствах. Загружается автоматически.", "IPA-файлы" => "Локальные пакеты и последовательная установка на устройство.", "Загрузки" => "Очередь сохраняется при закрытии программы.", "Настройки" => "Аккаунты, хранилище и состояние компонентов.", "Поиск в App Store" => "Каталог Apple. Наличие в поиске не подтверждает право загрузки.", _ => "Данные последнего успешного сканирования iPhone." };
     public bool IsHome => Page == "Главная"; public bool IsQueue => Page == "Загрузки"; public bool IsSettings => Page == "Настройки"; public bool IsList => !IsHome && !IsQueue && !IsSettings; public bool IsSearch => Page == "Поиск в App Store"; public bool IsPurchases => Page == "Библиотека Apple ID";
     public bool Busy { get => busy; set { Set(ref busy, value); CommandManager.InvalidateRequerySuggested(); } }
     public string Notice { get => notice; set => Set(ref notice, value); }
     double activityProgress; public double ActivityProgress { get => activityProgress; set => Set(ref activityProgress, value); }
-    public string Query { get => query; set { Set(ref query, value); Changed(nameof(VisibleApps)); } }
-    public string Filter { get => filter; set { Set(ref filter, value); Changed(nameof(VisibleApps)); } }
+    public string Query { get => query; set { Set(ref query, value); Changed(nameof(VisibleApps)); Changed(nameof(EmptyText)); Changed(nameof(HasNoQuery)); } }
+    public bool HasNoQuery => string.IsNullOrWhiteSpace(Query);
+    public string QueryHint => IsPurchases ? "Фильтр по названию в моей библиотеке" : IsSearch ? "Название для поиска во всём App Store" : "Фильтр по названию или разработчику";
+    public string RefreshCaption => IsSearch ? "Найти в App Store" : "↻  Обновить список";
+    public string Filter { get => filter; set { Set(ref filter, value); Changed(nameof(VisibleApps)); Changed(nameof(EmptyText)); } }
     public string[] Filters => ["Все", "Отсутствует на iPhone", "Установлено", "Доступно обновление", "Не сопоставлено"];
     public string Folder { get => folder; set => Set(ref folder, value); }
     public string Email { get => email; set => Set(ref email, value); }
@@ -138,7 +144,7 @@ public sealed class MainViewModel : Observable
     }
     public string Diagnostics { get => diagnostics; set => Set(ref diagnostics, value); }
     public string ErrorLog => File.Exists(System.IO.Path.Combine(db.Root, "events.log")) ? string.Join(Environment.NewLine, File.ReadLines(System.IO.Path.Combine(db.Root, "events.log")).TakeLast(40)) : "Ошибок пока не зарегистрировано.";
-    public Account? ActiveAccount { get => account; set { if (Set(ref account, value)) { db.Write("active-account", value?.Id ?? ""); Region = value?.Region ?? ""; ManualRegionCode = Region; LoadPurchases(); if (!Busy) _ = Run(RestoreLibraryIcons); } } }
+    public Account? ActiveAccount { get => account; set { if (Set(ref account, value)) { db.Write("active-account", value?.Id ?? ""); Region = value?.Region ?? ""; ManualRegionCode = Region; if (IsPurchases) { Query = ""; Filter = "Все"; } LoadPurchases(); if (IsPurchases) RequestLibraryRefresh(); else if (!Busy) _ = Run(RestoreLibraryIcons); } } }
     public Device? ActiveDevice { get => device; set { if (updatingDevices && value == null) return; if (Set(ref device, value)) { installed.Clear(); deviceScanned = false; ApplyDeviceAccount(); RefreshMatch(); DeviceChanged(); if (value != null && !Busy) _ = Run(ReadDeviceApps); } } }
     public string DeviceAccountText => ActiveDevice == null ? "Apple ID: подключите iPhone." : ActiveDevice.StoreAppleId.Length > 0 ? $"Apple ID App Store по USB: {ActiveDevice.StoreAppleId}. Вход выполняется отдельно." : LinkedAccount() is { } a ? $"Apple ID по USB недоступен. Сохранённая привязка: {a.Label}." : "iPhone не предоставил Apple ID по USB. Войдите в настройках и свяжите аккаунт с iPhone.";
     string DeviceKey(Device d) => System.Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(d.Id)));
@@ -163,22 +169,46 @@ public sealed class MainViewModel : Observable
     public string Connection => ActiveDevice == null ? "Ожидание устройства" : "Устройство обнаружено";
     public string AppCount => deviceScanned ? installed.Count.ToString() : "—";
     public string LocalCount => Local.Count.ToString(); public string PurchaseCount => purchases.Count.ToString();
-    public string EmptyText => VisibleApps.Count == 0 ? "Нет данных для отображения. Обновите список, измените фильтр или импортируйте IPA." : "";
+    public string EmptyText => VisibleApps.Count > 0 ? "" : IsPurchases ? ActiveAccount == null ? "Добавьте Apple ID в настройках, чтобы загрузить историю приложений." : Busy ? "Загружается история приложений Apple ID…" : !HasNoQuery ? "В вашей библиотеке нет приложений с таким названием." : "История пока пуста или недоступна. Нажмите «Обновить список», чтобы повторить запрос." : "Нет данных для отображения. Обновите список, измените фильтр или импортируйте IPA.";
     public List<ApplicationRecord> VisibleApps
     {
-        get { IEnumerable<ApplicationRecord> source = Page switch { "IPA-файлы" => Local, "Библиотека Apple ID" => purchases, "Поиск в App Store" => catalog, _ => installed }; return source.Where(a => (Filter == "Все" || a.Status == Filter) && (a.Name.Contains(Query, StringComparison.CurrentCultureIgnoreCase) || a.BundleId.Contains(Query, StringComparison.OrdinalIgnoreCase) || a.Artist.Contains(Query, StringComparison.CurrentCultureIgnoreCase) || a.StoreId.Contains(Query))).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); }
+        get { IEnumerable<ApplicationRecord> source = Page switch { "IPA-файлы" => Local, "Библиотека Apple ID" => purchases, "Поиск в App Store" => catalog, _ => installed }; return source.Where(a => (Filter == "Все" || a.Status == Filter) && (a.Name.Contains(Query.Trim(), StringComparison.CurrentCultureIgnoreCase) || !IsPurchases && (a.BundleId.Contains(Query.Trim(), StringComparison.OrdinalIgnoreCase) || a.Artist.Contains(Query.Trim(), StringComparison.CurrentCultureIgnoreCase) || a.StoreId.Contains(Query.Trim())))).OrderBy(a => a.Name, StringComparer.CurrentCultureIgnoreCase).ToList(); }
     }
     void DeviceChanged() { foreach (var n in new[] { nameof(DeviceName), nameof(DeviceDetail), nameof(Memory), nameof(Connection), nameof(AppCount), nameof(DeviceAccountText) }) Changed(n); }
     void DataChanged() { Changed(nameof(VisibleApps)); Changed(nameof(EmptyText)); Changed(nameof(LocalCount)); Changed(nameof(PurchaseCount)); DeviceChanged(); }
-    void LoadPurchases() { purchases.Clear(); if (account != null) purchases.AddRange(db.Read("purchases-" + account.Id, new List<ApplicationRecord>())); RefreshMatch(); }
+    void LoadPurchases() { purchases.Clear(); if (account != null && db.Read("purchases-source-" + account.Id, 0) == 2) purchases.AddRange(db.Read("purchases-" + account.Id, new List<ApplicationRecord>())); RefreshMatch(); }
     void RefreshMatch() { Versions.Match(purchases, deviceScanned ? installed : null); DataChanged(); }
-    async Task Run(Func<Task> action) { if (Busy) return; Busy = true; ActivityProgress = 0; try { await action(); } catch (Exception e) { Notice = SafeLog.Describe(e); SafeLog.Append(db.Root, Notice); } finally { Busy = false; Changed(nameof(ErrorLog)); } }
+    async Task Run(Func<Task> action) { if (Busy) return; Busy = true; ActivityProgress = 0; try { await action(); } catch (Exception e) { Notice = SafeLog.Describe(e); SafeLog.Append(db.Root, Notice); } finally { Busy = false; Changed(nameof(ErrorLog)); Changed(nameof(EmptyText)); TryRefreshLibrary(); } }
+    void RequestLibraryRefresh()
+    {
+        if (!IsPurchases) return;
+        if (ActiveAccount is not { } selected) { Notice = "Добавьте Apple ID для автоматической загрузки истории приложений."; return; }
+        if (libraryAttempted.Contains(selected.Id)) return;
+        pendingLibraryAccount = selected.Id; TryRefreshLibrary();
+    }
+    void TryRefreshLibrary()
+    {
+        if (Busy || queueRunning || !IsPurchases || pendingLibraryAccount == null || lifetime.IsCancellationRequested) return;
+        var id = pendingLibraryAccount; pendingLibraryAccount = null;
+        if (ActiveAccount is not { } selected || selected.Id != id) return;
+        libraryAttempted.Add(id); _ = Run(() => RefreshPurchases(selected));
+    }
+    async Task RefreshPurchases(Account selected)
+    {
+        libraryAttempted.Add(selected.Id);
+        Notice = "Получаю историю приложений Apple ID за все годы…"; Changed(nameof(EmptyText));
+        var list = await libraryService.Purchases(selected, lifetime.Token);
+        db.Write("purchases-" + selected.Id, list); db.Write("purchases-source-" + selected.Id, 2);
+        if (ActiveAccount?.Id != selected.Id) return;
+        purchases.Clear(); purchases.AddRange(list); RefreshMatch();
+        Notice = $"История Apple ID загружена: {list.Count} приложений. Полнота зависит от ответа Apple; это история аккаунта на всех его устройствах.";
+    }
     public Task Start() => Run(async () => { Diagnostics = tools.Diagnose(); try { tools.Find("idevice_id"); await ScanDevice(); } catch (ManagerException) { Notice = "Первый запуск: нажмите «Подготовить компоненты» на главной странице. Локальные IPA можно импортировать сразу."; } await RestoreLibraryIcons(); });
     async Task RestoreLibraryIcons()
     {
         var saved = ActiveAccount; var library = purchases.ToList();
         await store.FillIcons(library.Concat(Local).ToList(), Region, lifetime.Token);
-        if (saved != null) db.Write("purchases-" + saved.Id, library); db.Write("local", Local.ToList());
+        if (saved != null && db.Read("purchases-source-" + saved.Id, 0) == 2) db.Write("purchases-" + saved.Id, library); db.Write("local", Local.ToList());
     }
     async Task ScanDevice()
     {
@@ -213,7 +243,7 @@ public sealed class MainViewModel : Observable
         catch (Exception e) when (e is ManagerException or OperationCanceledException or System.ComponentModel.Win32Exception) { nextConnectionAttempt = DateTime.UtcNow.AddSeconds(10); }
         finally { checkingConnection = false; }
     }
-    async Task RefreshCurrent() { if (IsPurchases) { if (ActiveAccount == null) throw new ManagerException("Добавьте Apple ID в настройках."); var selected = ActiveAccount; var list = await store.Purchases(selected, lifetime.Token); db.Write("purchases-" + selected.Id, list); if (ActiveAccount?.Id == selected.Id) { purchases.Clear(); purchases.AddRange(list); RefreshMatch(); } Notice = "История получена от Apple. Полнота зависит от ответа сервера; возможность повторной загрузки ещё не проверена."; } else if (IsSearch) { catalog = (await store.Search(Query, Region, lifetime.Token)).ToList(); DataChanged(); Notice = $"Apple вернула результатов: {catalog.Count}."; } else if (IsSettings) { Diagnostics = tools.Diagnose(); Notice = "Диагностика обновлена."; } else if (Page == "IPA-файлы") { foreach (var a in Local) a.Status = File.Exists(a.Path) ? "Локальный IPA" : "Файл не найден"; await store.FillIcons(Local.ToList(), Region, lifetime.Token); db.Write("local", Local.ToList()); DataChanged(); } else await ScanDevice(); }
+    async Task RefreshCurrent() { if (IsPurchases) { var selected = ActiveAccount ?? throw new ManagerException("Добавьте Apple ID в настройках."); await RefreshPurchases(selected); } else if (IsSearch) { catalog = (await store.Search(Query, Region, lifetime.Token)).ToList(); DataChanged(); Notice = $"Apple вернула результатов: {catalog.Count}."; } else if (IsSettings) { Diagnostics = tools.Diagnose(); Notice = "Диагностика обновлена."; } else if (Page == "IPA-файлы") { foreach (var a in Local) a.Status = File.Exists(a.Path) ? "Локальный IPA" : "Файл не найден"; await store.FillIcons(Local.ToList(), Region, lifetime.Token); db.Write("local", Local.ToList()); DataChanged(); } else await ScanDevice(); }
     async Task ImportFiles() { var picker = new OpenFileDialog { Filter = "Приложения iPhone (*.ipa)|*.ipa", Multiselect = true }; if (picker.ShowDialog() != true) return; int success = 0; var errors = new List<string>(); foreach (var path in picker.FileNames) { try { var app = await Task.Run(() => IpaPackages.Import(path, Folder)); if (!Local.Any(x => x.Path == app.Path)) Local.Add(app); success++; } catch (Exception e) { errors.Add(SafeLog.Describe(e)); } } await store.FillIcons(Local.ToList(), Region, lifetime.Token); db.Write("local", Local.ToList()); Page = "IPA-файлы"; DataChanged(); Notice = $"Обработано IPA: {success}." + (errors.Count > 0 ? " Ошибок: " + errors.Count + ". " + errors[0] : ""); }
     async Task LoginAccount()
     {
@@ -221,6 +251,7 @@ public sealed class MainViewModel : Observable
         if (!System.Text.RegularExpressions.Regex.IsMatch(address, @"^[^\s@/\\]+@[^\s@/\\]+\.[^\s@/\\]+$")) throw new ManagerException("Введите адрес Apple ID.");
         var saved = Accounts.FirstOrDefault(x => x.Label.Equals(address, StringComparison.OrdinalIgnoreCase)) ?? new Account(Guid.NewGuid().ToString("N"), address, "");
         var authenticated = await store.Login(saved, title => Prompt(title, true), lifetime.Token);
+        libraryAttempted.Remove(authenticated.Id);
         SaveAccount(authenticated);
         if (ActiveDevice != null) LinkCurrentAccount();
         Notice = Region.Length > 0 ? "Apple ID авторизован. Регион магазина: " + Region.ToUpperInvariant() + "." : "Apple ID авторизован. Apple не сообщила регион: для поиска укажите его в «Указать регион вручную».";
@@ -271,7 +302,7 @@ public sealed class MainViewModel : Observable
                 Notice = $"{job.Name}: {job.Status}. {job.Detail}";
             }
         }
-        finally { queueRunning = false; CommandManager.InvalidateRequerySuggested(); }
+        finally { queueRunning = false; CommandManager.InvalidateRequerySuggested(); TryRefreshLibrary(); }
     }
     void CancelSelected() { if (SelectedJob is not { } j) return; if (j.Status == "В очереди") { j.Status = "Отменено"; } else if (j.Status == "Выполняется") { j.CancelRequested = true; activeDownload?.Cancel(); j.Detail = activeDownload != null ? "Отмена загрузки…" : "Установка завершится безопасно; следующие действия отменены."; } PersistJobs(); }
     void RetrySelected() { if (Busy) { Notice = "Дождитесь завершения текущей операции."; return; } if (SelectedJob is not { } j || j.Status is "В очереди" or "Выполняется" or "Завершено") return; j.Status = "В очереди"; j.Detail = ""; j.Progress = 0; j.CancelRequested = false; PersistJobs(); _ = ProcessQueue(); }
