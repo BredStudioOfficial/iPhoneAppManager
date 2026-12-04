@@ -23,8 +23,8 @@ public sealed class AppRow : Observable
     public string AccountLabel => UseLocal ? Local!.AccountLabel : Source.AccountLabel;
     public string InstalledVersion => Installed?.Version ?? (DeviceScanned ? "—" : "Неизвестно");
     public string AvailableVersion => Metadata?.Version is { Length: > 0 } v ? v : Source.Path.Length == 0 && !ReferenceEquals(Source, Installed) ? Source.Version : "";
-    public string AvailableVersionText => TargetVersion.Length>0?TargetVersion+(UseLocal?" · IPA":""):"Неизвестно";
-    public bool UseLocal => Local != null && (AvailableVersion.Length == 0 || Versions.Compare(Local.Version, AvailableVersion) is >= 0);
+    public string AvailableVersionText => TargetVersion.Length>0?TargetVersion:"Неизвестно";
+    public bool UseLocal => Local != null && (Device==null||Versions.Compare(Local.MinimumIOS,Device.IOS) is not >0) && (AvailableVersion.Length == 0 || Versions.Compare(Local.Version, AvailableVersion) is >= 0);
     public string TargetVersion => UseLocal ? Local!.Version : AvailableVersion;
     public string TargetMinimumIOS => UseLocal ? Local!.MinimumIOS : Metadata?.MinimumIOS ?? Source.MinimumIOS;
     public string MinimumText => TargetMinimumIOS.Length > 0 ? TargetMinimumIOS : "Неизвестно";
@@ -34,7 +34,6 @@ public sealed class AppRow : Observable
     public string Installation => !DeviceScanned ? "Неизвестно" : Installed != null ? "Установлено" : "Не установлено";
     public int? Comparison => Installed == null ? null : Versions.Compare(TargetVersion,Installed.Version);
     public bool HasUpdate => Installed != null && Comparison is > 0;
-    public bool HasLocal => Local != null;
     public bool CanObtain => UseLocal || HasAccount && StoreId.Length > 0 && Metadata?.Availability != StoreAvailability.RegionUnavailable;
     public string Availability => Checking ? "Проверяется" : (Metadata?.Availability ?? StoreAvailability.Unknown) switch { StoreAvailability.Available=>"Доступно",StoreAvailability.RegionUnavailable=>"Недоступно в регионе",StoreAvailability.NotFound=>"Не найдено",StoreAvailability.Failed=>"Не удалось проверить",_=>"Неизвестно" };
     public string UpdateState => Checking ? "Проверяется" : !DeviceScanned ? "Неизвестно" : Installed == null ? "Не установлено" : HasUpdate ? Incompatible ? "Обновление несовместимо" : !CanObtain ? "Новая версия, нет источника" : "Доступно обновление" : Metadata?.Availability==StoreAvailability.Failed ? "Не удалось проверить" : Comparison is 0 ? "Актуальная версия" : Comparison is < 0 ? "Установлена более новая" : "Неизвестно";
@@ -49,7 +48,7 @@ public sealed class AppRow : Observable
     public long Size => UseLocal ? Local!.Size : Metadata?.Size ?? Source.Size;
     public string SizeText => Size>0 ? $"{Size/1048576d:N1} МБ" : "Неизвестно";
 }
-public sealed record AppFilters(string Installation="Все",string Availability="Все",string Compatibility="Все",string Updates="Все",string Local="Все",string Account="Все",string Query="")
+public sealed record AppFilters(string Installation="Все",string Availability="Все",string Compatibility="Все",string Updates="Все",string Account="Все",string Query="")
 {
-    public bool Matches(AppRow row) => (Installation=="Все"||row.Installation==Installation) && (Availability=="Все"||row.Availability==Availability||(Availability=="Неизвестно"&&row.Availability is "Неизвестно" or "Не удалось проверить")) && (Compatibility=="Все"||row.Compatibility==Compatibility) && (Updates=="Все"||row.UpdateState==Updates||(Updates=="Доступно обновление"&&row.HasUpdate)) && (Local=="Все"||row.HasLocal==(Local=="Есть IPA")) && (Account=="Все"||row.AccountLabel==Account) && (string.IsNullOrWhiteSpace(Query)||row.Name.Contains(Query.Trim(),StringComparison.CurrentCultureIgnoreCase)||row.BundleId.Contains(Query.Trim(),StringComparison.OrdinalIgnoreCase));
+    public bool Matches(AppRow row) => (Installation=="Все"||row.Installation==Installation) && (Availability=="Все"||row.Availability==Availability||(Availability=="Неизвестно"&&row.Availability is "Неизвестно" or "Не удалось проверить")) && (Compatibility=="Все"||row.Compatibility==Compatibility) && (Updates=="Все"||row.UpdateState==Updates||(Updates=="Доступно обновление"&&row.HasUpdate)) && (Account=="Все"||row.AccountLabel==Account) && (string.IsNullOrWhiteSpace(Query)||row.Name.Contains(Query.Trim(),StringComparison.CurrentCultureIgnoreCase)||row.BundleId.Contains(Query.Trim(),StringComparison.OrdinalIgnoreCase));
 }

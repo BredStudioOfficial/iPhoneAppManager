@@ -1,4 +1,4 @@
-using App.Core;
+﻿using App.Core;
 using App.Infrastructure;
 using App.Updates;
 using System.Net;
@@ -19,10 +19,11 @@ public sealed class AppManagementTests:IDisposable
  [Theory][InlineData("1.10","1.9",true)][InlineData("1.0-beta","1.0",false)][InlineData("1.0","2.0",false)]
  public void UpdateComparisonIsNumericAndConservative(string latest,string installed,bool update){var app=App(installed);var row=new AppRow{Source=app,Installed=app,Metadata=Meta(latest),Device=Phone(),DeviceScanned=true,HasAccount=true};Assert.Equal(update,row.HasUpdate);}
  [Fact]public void NewerInstalledVersionCannotBeDowngraded(){var app=App("3.0");var row=new AppRow{Source=app,Installed=app,Metadata=Meta("2.0"),Device=Phone(),DeviceScanned=true,HasAccount=true};Assert.False(row.CanAct);Assert.False(row.CanBulkUpdate);Assert.Equal("Установлена более новая",row.UpdateState);}
- [Fact]public void LocalNewerVersionProvidesOfflineUpdate(){var app=App();var row=new AppRow{Source=app,Installed=app,Local=new(){BundleId=app.BundleId,Version="2.0",MinimumIOS="16.0",Path="fixture.ipa"},Device=Phone(),DeviceScanned=true};Assert.True(row.CanBulkUpdate);Assert.True(row.UseLocal);Assert.Equal("2.0 · IPA",row.AvailableVersionText);}
+ [Fact]public void CachedNewerPackageProvidesAutomaticUpdate(){var app=App();var row=new AppRow{Source=app,Installed=app,Local=new(){BundleId=app.BundleId,Version="2.0",MinimumIOS="16.0",Path="fixture.ipa"},Device=Phone(),DeviceScanned=true};Assert.True(row.CanBulkUpdate);Assert.True(row.UseLocal);Assert.Equal("2.0",row.AvailableVersionText);}
+ [Fact]public void IncompatibleCacheCannotOverrideCompatibleStoreVersion(){var app=App();var row=new AppRow{Source=app,Installed=app,Local=new(){BundleId=app.BundleId,Version="3.0",MinimumIOS="18.0",Path="cached.ipa"},Metadata=Meta("2.0","16.0"),Device=Phone(),DeviceScanned=true,HasAccount=true};Assert.False(row.UseLocal);Assert.Equal("2.0",row.TargetVersion);Assert.True(row.CanBulkUpdate);}
  [Fact]public void MissingMetadataDoesNotClaimCurrentVersion(){var app=App();var row=new AppRow{Source=app,Installed=app,Device=Phone(),DeviceScanned=true};Assert.Equal("Неизвестно",row.UpdateState);Assert.Equal("Неизвестно",row.AvailableVersionText);}
  [Fact]public void MissingAccountOffersLoginInsteadOfInstall(){var app=App();var row=new AppRow{Source=app,Metadata=Meta(),Device=Phone(),DeviceScanned=true};Assert.False(row.CanAct);Assert.True(row.ActionEnabled);Assert.Equal("Войти в Apple ID",row.ActionText);}
- [Fact]public void FiltersCombineAndUnknownDeviceDoesNotPassNotInstalled(){var app=App();var row=new AppRow{Source=app,Installed=app,Metadata=Meta(),Device=Phone(),DeviceScanned=true,HasAccount=true};Assert.True(new AppFilters(Installation:"Установлено",Compatibility:"Совместимо",Updates:"Доступно обновление",Local:"Нет IPA",Query:"EXAMPLE").Matches(row));Assert.False(new AppFilters(Local:"Есть IPA").Matches(row));Assert.False(new AppFilters(Installation:"Не установлено").Matches(new AppRow{Source=app}));}
+ [Fact]public void FiltersCombineAndUnknownDeviceDoesNotPassNotInstalled(){var app=App();var row=new AppRow{Source=app,Installed=app,Metadata=Meta(),Device=Phone(),DeviceScanned=true,HasAccount=true};Assert.True(new AppFilters(Installation:"Установлено",Compatibility:"Совместимо",Updates:"Доступно обновление",Query:"EXAMPLE").Matches(row));Assert.False(new AppFilters(Installation:"Не установлено").Matches(new AppRow{Source=app}));}
  [Fact]public void DonationIsTheExactProvidedHttpsUrl(){Assert.Equal("https://pay.cloudtips.ru/p/332f8072",ProductLinks.DonationUrl);Assert.Equal("https",new Uri(ProductLinks.DonationUrl).Scheme);}
  [Theory][InlineData("0.2.8","0.3.0-rc.1")][InlineData("0.3.0-rc.1","0.3.0-rc.2")][InlineData("0.3.0-rc.2","0.3.0")]
  public void CandidateVersionOrdering(string lower,string higher)=>Assert.True(ProductVersion.Parse(lower)<ProductVersion.Parse(higher));

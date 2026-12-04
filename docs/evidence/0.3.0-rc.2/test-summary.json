@@ -1,0 +1,18 @@
+{
+  "version": "0.3.0-rc.2",
+  "automatedTests": {
+    "passed": 127,
+    "failed": 0,
+    "skipped": 0
+  },
+  "accountWpfScenarios": 7,
+  "layoutCalculations": 224,
+  "manualAcceptance": {
+    "source": "owner report",
+    "passed": 14,
+    "total": 15,
+    "remainingScenario": "excluded by owner"
+  },
+  "cleanSystemInstallerTest": "pending",
+  "existingUserApp": "left running; data untouched"
+}

@@ -16,12 +16,11 @@ public sealed partial class MainViewModel
     string metadataStatus="Метаданные ещё не проверялись.",lastMetadataCheck="Ещё не проверялись";
     List<AppRow> rows=new(),installedRows=new();
     Dictionary<string,ApplicationRecord> installedByBundle=new(),installedByStore=new(),localByIdentity=new();
-    void IndexApplications(){installedByBundle=installed.Where(a=>a.BundleId.Length>0).DistinctBy(a=>a.BundleId).ToDictionary(a=>a.BundleId);installedByStore=installed.Where(a=>a.StoreId.Length>0).DistinctBy(a=>a.StoreId).ToDictionary(a=>a.StoreId);localByIdentity=Local.Where(a=>File.Exists(a.Path)).OrderByDescending(a=>a.Version,new NumericStringComparer()).SelectMany(a=>new[]{("bundle:"+a.BundleId,a),("id:"+a.StoreId,a)}).Where(x=>x.Item1!="bundle:"&&x.Item1!="id:").DistinctBy(x=>x.Item1).ToDictionary(x=>x.Item1,x=>x.a);}
+    void IndexApplications(){installedByBundle=installed.Where(a=>a.BundleId.Length>0).DistinctBy(a=>a.BundleId).ToDictionary(a=>a.BundleId);installedByStore=installed.Where(a=>a.StoreId.Length>0).DistinctBy(a=>a.StoreId).ToDictionary(a=>a.StoreId);localByIdentity=Local.Where(a=>File.Exists(a.Path)&&(ActiveDevice==null||Versions.Compare(a.MinimumIOS,ActiveDevice.IOS) is not >0)).OrderByDescending(a=>a.Version,new NumericStringComparer()).SelectMany(a=>new[]{("bundle:"+a.BundleId,a),("id:"+a.StoreId,a)}).Where(x=>x.Item1!="bundle:"&&x.Item1!="id:").DistinctBy(x=>x.Item1).ToDictionary(x=>x.Item1,x=>x.a);}
 
     public List<AppRow> ApplicationRows=>rows;
     public bool IsUpdates=>Page=="Обновление приложений";
     public bool IsInstalled=>Page=="Установленные приложения";
-    public bool IsLocal=>Page=="IPA-файлы";
     public bool IsMetadataChecking=>metadataChecking;
     public string MetadataStatus=>metadataStatus;
     public string LastMetadataCheck=>lastMetadataCheck;
@@ -49,14 +48,12 @@ public sealed partial class MainViewModel
     public string[] AvailabilityFilters=>["Все","Доступно","Недоступно в регионе","Не найдено","Неизвестно"];
     public string[] CompatibilityFilters=>["Все","Совместимо","Несовместимо","Неизвестно"];
     public string[] UpdateFilters=>["Все","Доступно обновление","Актуальная версия","Не удалось проверить"];
-    public string[] LocalFilters=>["Все","Есть IPA","Нет IPA"];
     public string[] AccountFilters=>new[]{"Все"}.Concat(Accounts.Select(a=>a.Label)).ToArray();
-    string installationFilter="Все",availabilityFilter="Все",compatibilityFilter="Все",updateFilter="Все",localFilter="Все",accountFilter="Все";
+    string installationFilter="Все",availabilityFilter="Все",compatibilityFilter="Все",updateFilter="Все",accountFilter="Все";
     public string InstallationFilter {get=>installationFilter;set{if(Set(ref installationFilter,value))RefreshRows();}}
     public string AvailabilityFilter {get=>availabilityFilter;set{if(Set(ref availabilityFilter,value))RefreshRows();}}
     public string CompatibilityFilter {get=>compatibilityFilter;set{if(Set(ref compatibilityFilter,value))RefreshRows();}}
     public string UpdateFilter {get=>updateFilter;set{if(Set(ref updateFilter,value))RefreshRows();}}
-    public string LocalFilter {get=>localFilter;set{if(Set(ref localFilter,value))RefreshRows();}}
     public string AccountFilter {get=>accountFilter;set{if(Set(ref accountFilter,value))RefreshRows();}}
     public string[] SortFields=>["Название","Установленная версия","Доступная версия","Минимальная iOS","App Store","Установка","Обновление","Размер","Разработчик","Дата версии","Apple ID"];
     static readonly string[] SortKeys=["Name","InstalledVersion","AvailableVersion","MinimumText","Availability","Installation","UpdateState","SizeText","Artist","ReleaseDate","AccountLabel"];
@@ -71,7 +68,7 @@ public sealed partial class MainViewModel
         SortColumn=db.Read("sort-column","Name");SortDescending=db.Read("sort-descending",false);
         Donate=new RelayCommand(_=>{try{Process.Start(new ProcessStartInfo(ProductLinks.DonationUrl){UseShellExecute=true});}catch(Exception e)when(e is System.ComponentModel.Win32Exception or InvalidOperationException){Notice="Не удалось открыть браузер. Повторите попытку.";}},()=>Uri.TryCreate(ProductLinks.DonationUrl,UriKind.Absolute,out var uri)&&uri.Scheme=="https");
         ReverseSort=new RelayCommand(_=>SortRows(SortColumn));
-        ResetFilters=new RelayCommand(_=>{installationFilter=availabilityFilter=compatibilityFilter=updateFilter=localFilter=accountFilter="Все";Query="";foreach(var n in new[]{nameof(InstallationFilter),nameof(AvailabilityFilter),nameof(CompatibilityFilter),nameof(UpdateFilter),nameof(LocalFilter),nameof(AccountFilter)})Changed(n);RefreshRows();});
+        ResetFilters=new RelayCommand(_=>{installationFilter=availabilityFilter=compatibilityFilter=updateFilter=accountFilter="Все";Query="";foreach(var n in new[]{nameof(InstallationFilter),nameof(AvailabilityFilter),nameof(CompatibilityFilter),nameof(UpdateFilter),nameof(AccountFilter)})Changed(n);RefreshRows();});
         CheckApplications=new RelayCommand(_=>_=CheckAppMetadata(true),()=>!metadataChecking);
         ActOnApp=new RelayCommand(p=>{if(p is AppRow row)_=PerformRowAction(row);});
         UpdateAll=new RelayCommand(_=>_=PerformBulkUpdate(),()=>!Busy&&!queueRunning&&InstallableUpdatesCount>0);
@@ -82,11 +79,11 @@ public sealed partial class MainViewModel
     }
     void JobChanged(object? sender,PropertyChangedEventArgs e){if(e.PropertyName is nameof(Job.Progress) or nameof(Job.Status) or nameof(Job.Detail)){Changed(nameof(QueueProgress));foreach(var row in rows.Where(r=>ReferenceEquals(r.Operation,sender)))row.RefreshOperation();if(e.PropertyName==nameof(Job.Status)){Changed(nameof(InstallableUpdatesCount));CommandManager.InvalidateRequerySuggested();}}}
     public void SortRows(string column){SortDescending=SortColumn==column?!SortDescending:false;SortColumn=column;db.Write("sort-column",column);db.Write("sort-descending",SortDescending);Changed(nameof(SortField));Changed(nameof(SortDirectionText));RefreshRows();}
-    public void RefreshRows(){if(metadata==null)return;IndexApplications();installedRows=installed.Select(MakeRow).ToList();IEnumerable<ApplicationRecord> source=Page switch{"IPA-файлы"=>Local,"Библиотека Apple ID"=>purchases,"Поиск в App Store"=>catalog,_=>installed};
-        var filter=new AppFilters(InstallationFilter,AvailabilityFilter,CompatibilityFilter,UpdateFilter,LocalFilter,AccountFilter,Query);
+    public void RefreshRows(){if(metadata==null)return;IndexApplications();installedRows=installed.Select(MakeRow).ToList();IEnumerable<ApplicationRecord> source=Page switch{"Библиотека Apple ID"=>purchases,"Поиск в App Store"=>catalog,_=>installed};
+        var filter=new AppFilters(InstallationFilter,AvailabilityFilter,CompatibilityFilter,UpdateFilter,AccountFilter,Query);
         rows=(ReferenceEquals(source,installed)?installedRows:source.Select(MakeRow)).Where(r=>(!IsUpdates||r.HasUpdate)&&filter.Matches(r)).ToList();
         rows.Sort((a,b)=>CompareRows(a,b,SortColumn,SortDescending));
-        foreach(var n in new[]{nameof(ApplicationRows),nameof(QueueProgress),nameof(UpdatesCount),nameof(InstallableUpdatesCount),nameof(LastMetadataCheck),nameof(MetadataStatus),nameof(UpdatesEmptyText),nameof(IsUpdates),nameof(IsInstalled),nameof(IsLocal),nameof(DeviceUsed),nameof(StoragePercent),nameof(DevicesSummary),nameof(AccountFilters),nameof(CheckRegion)})Changed(n);
+        foreach(var n in new[]{nameof(ApplicationRows),nameof(QueueProgress),nameof(UpdatesCount),nameof(InstallableUpdatesCount),nameof(LastMetadataCheck),nameof(MetadataStatus),nameof(UpdatesEmptyText),nameof(IsUpdates),nameof(IsInstalled),nameof(DeviceUsed),nameof(StoragePercent),nameof(DevicesSummary),nameof(AccountFilters),nameof(CheckRegion)})Changed(n);
         CommandManager.InvalidateRequerySuggested();
     }
     IEnumerable<AppRow> AllRows()=>installedRows;
@@ -134,6 +131,4 @@ public sealed partial class MainViewModel
         Jobs.Add(new(){Kind="Установка",App=app,DeviceId=ActiveDevice.Id,AccountId=row.UseLocal?app.AccountId:ActiveAccount!.Id});PersistJobs();_=ProcessQueue();RefreshRows();
     }
     async Task PerformBulkUpdate(){var targets=AllRows().Where(r=>r.CanBulkUpdate).ToArray();if(targets.Length==0)return;if(!await Confirm($"Добавить в очередь обновления: {targets.Length}? Приложения будут обновляться последовательно без предварительного удаления."))return;foreach(var row in targets)EnqueueRow(row);Notice=$"Добавлено обновлений: {targets.Length}.";}
-    public Task ImportDropped(string[] paths)=>Run(()=>ImportPaths(paths));
-    async Task ImportPaths(string[] paths){int added=0,duplicates=0;var errors=new List<string>();foreach(var path in paths){if(!System.IO.Path.GetExtension(path).Equals(".ipa",StringComparison.OrdinalIgnoreCase)){errors.Add("Поддерживаются только файлы IPA.");continue;}try{var app=await Task.Run(()=>IpaPackages.Import(path,Folder));if(Local.Any(a=>a.Path==app.Path)){duplicates++;continue;}Local.Add(app);added++;}catch(Exception e){errors.Add(SafeLog.Describe(e));}}await store.FillIcons(Local.ToList(),Region,lifetime.Token);db.Write("local",Local.ToList());Page="IPA-файлы";DataChanged();Notice=$"Добавлено: {added}; дубликатов: {duplicates}; ошибок: {errors.Count}. "+string.Join(" ",errors.Distinct());_=CheckAppMetadata(false);}
 }

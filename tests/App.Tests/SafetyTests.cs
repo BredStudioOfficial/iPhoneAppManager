@@ -1,4 +1,4 @@
-using System.IO.Compression;
+﻿using System.IO.Compression;
 using System.Text;
 using App.Core;
 using App.Infrastructure;
@@ -38,7 +38,7 @@ public sealed class SafetyTests : IDisposable
     [Fact] public void RejectTraversalInsideIpa() => Assert.Throws<ManagerException>(() => IpaPackages.Inspect(MakeIpa("../outside")));
     [Fact] public void RejectMissingMetadata() => Assert.Throws<ManagerException>(() => IpaPackages.Inspect(MakeIpa(body: "<plist><dict/></plist>")));
     [Fact] public void RejectDamagedArchive() { var p = System.IO.Path.Combine(temp, "bad.ipa"); File.WriteAllText(p, "bad zip"); Assert.Throws<ManagerException>(() => IpaPackages.Inspect(p)); }
-    [Fact] public void ImportIsContentAddressedAndIdempotent() { var p = MakeIpa(); var dest = System.IO.Path.Combine(temp, "library"); var a = IpaPackages.Import(p, dest); var b = IpaPackages.Import(p, dest); Assert.Equal(a.Path, b.Path); Assert.Single(Directory.GetFiles(dest)); Assert.True(File.Exists(p)); }
+    [Fact] public void DownloadedPackageCacheIsContentAddressedAndIdempotent() { var p = MakeIpa(); var dest = System.IO.Path.Combine(temp, "library"); var a = IpaPackages.Import(p, dest); var b = IpaPackages.Import(p, dest); Assert.Equal(a.Path, b.Path); Assert.Single(Directory.GetFiles(dest)); Assert.True(File.Exists(p)); }
     [Fact] public void ParseInstalledXmlAndRejectUnknownOutput() { var a = DeviceService.ParseApps("noise\n<plist><array><dict><key>CFBundleIdentifier</key><string>a.b</string><key>CFBundleShortVersionString</key><string>1.9</string></dict></array></plist>\n"); Assert.Single(a); Assert.Equal("1.9", a[0].Version); Assert.Throws<ManagerException>(() => DeviceService.ParseApps("not a list")); }
     [Fact] public void SqlitePersistsQueueAndAccountIsolation() { var path = System.IO.Path.Combine(temp, "data"); using (var db = new Repository(path)) { db.Write("jobs", new[] { new Job { Status = "Выполняется", AccountId = "B", DeviceId = "device" } }); db.Write("purchases-A", new[] { new ApplicationRecord { Name = "A" } }); db.Write("purchases-B", new[] { new ApplicationRecord { Name = "B" } }); } using (var db = new Repository(path)) { Assert.Equal("B", db.Read("jobs", new List<Job>())[0].AccountId); Assert.Equal("A", db.Read("purchases-A", new List<ApplicationRecord>())[0].Name); Assert.Equal("B", db.Read("purchases-B", new List<ApplicationRecord>())[0].Name); } }
     [Fact] public void DpapiProtectsAndRestoresSession() { var dir = System.IO.Path.Combine(temp, "account"); Directory.CreateDirectory(dir); var f = System.IO.Path.Combine(dir, "cookies"); File.WriteAllText(f, "secret-test-value"); var vault = new SecretStore(); vault.Seal(dir); Assert.False(File.Exists(f)); Assert.DoesNotContain("secret-test-value", Encoding.UTF8.GetString(File.ReadAllBytes(f + ".dpapi"))); vault.Unseal(dir); Assert.Equal("secret-test-value", File.ReadAllText(f)); vault.Seal(dir); Assert.False(File.Exists(f)); }
